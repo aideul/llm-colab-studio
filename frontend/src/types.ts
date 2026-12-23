@@ -84,7 +84,7 @@ export interface ModelInspection {
 
 export interface RamOffloadPlan {
   supported: boolean | "unknown";
-  mode: "weight_layers" | "cpu_offload_gb" | "kv_hicache" | "expert_tier" | null;
+  mode: "weight_layers" | "moe_experts" | "cpu_offload_gb" | "kv_hicache" | "expert_tier" | null;
   needed: boolean;
   offload_gib: number | null;
   recommended_gpu_layers: number | null;
@@ -114,6 +114,7 @@ export interface ConcurrencyResult {
   weights_gib: number | null;
   total_model_weights_gib?: number | null;
   overhead_gib: number | null;
+  speculative_overhead_gib?: number;
   kv_pool_gib: number | null;
   kv_dtype_label: string;
   kv_per_session_gib: number | null;

@@ -29,14 +29,19 @@ describe("launchArgs parsing and mutation", () => {
     expect(getExtraFlagValue("sglang", "--kv-cache-dtype=fp8_e4m3", "--kv-cache-dtype")).toBe("fp8_e4m3");
   });
 
-  it("canonicalizes llama.cpp short aliases (-ngl, -fa, -ctk, -ctv, -cb, -t)", () => {
-    const raw = "-ngl 48 -fa auto -ctk q4_0 -ctv q8_0 -cb -t 8";
+  it("canonicalizes llama.cpp short aliases (-ngl, -fa, -ctk, -ctv, -cb, -t, -ncmoe)", () => {
+    const raw = "-ngl 48 -fa auto -ctk q4_0 -ctv q8_0 -cb -t 8 -ncmoe 16";
     expect(getExtraFlagValue("llama_cpp", raw, "--n-gpu-layers")).toBe("48");
     expect(getExtraFlagValue("llama_cpp", raw, "--flash-attn")).toBe("auto");
     expect(getExtraFlagValue("llama_cpp", raw, "--cache-type-k")).toBe("q4_0");
     expect(getExtraFlagValue("llama_cpp", raw, "--cache-type-v")).toBe("q8_0");
     expect(getExtraFlagValue("llama_cpp", raw, "--threads")).toBe("8");
+    expect(getExtraFlagValue("llama_cpp", raw, "--n-cpu-moe")).toBe("16");
     expect(hasExtraBoolFlag("llama_cpp", raw, "--cont-batching")).toBe(true);
+    expect(hasExtraBoolFlag("llama_cpp", "--moe-cache-fit", "--moe-cache-fit")).toBe(true);
+    expect(hasExtraBoolFlag("polystrata", "--vram-pool --cold-expert-prefetch --draft-head-q4", "--vram-pool")).toBe(true);
+    expect(hasExtraBoolFlag("polystrata", "--vram-pool --cold-expert-prefetch --draft-head-q4", "--cold-expert-prefetch")).toBe(true);
+    expect(hasExtraBoolFlag("polystrata", "--vram-pool --cold-expert-prefetch --draft-head-q4", "--draft-head-q4")).toBe(true);
 
     // Updating a canonical flag replaces the aliased token cleanly
     const updated = updateExtraValueFlag("llama_cpp", raw, "--n-gpu-layers", "999");
@@ -136,6 +141,20 @@ describe("buildGeneratedCommand", () => {
       ramOffloadFlag: null,
     });
     expect(capped).toContain("--ctx-size 1048576 --parallel 8");
+
+    // --cpu-moe and --n-cpu-moe are mutually exclusive when merging RAM offload flags
+    const moeOverride = buildGeneratedCommand({
+      engine: "llama_cpp",
+      model: "unsloth/Qwen4-35B-A3B-GGUF",
+      ggufFile: "Qwen4-Q4_K_M.gguf",
+      servedName: "qwen4",
+      maxLen: 32768,
+      seqs: 1,
+      extraArgs: "--jinja --n-cpu-moe 20",
+      ramOffloadFlag: "--n-gpu-layers 999 --cpu-moe",
+    });
+    expect(moeOverride).toContain("--cpu-moe");
+    expect(moeOverride).not.toContain("--n-cpu-moe");
   });
 
   it("generates PolyStrata commands with expert-tier offload flags", () => {

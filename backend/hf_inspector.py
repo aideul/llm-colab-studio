@@ -131,6 +131,9 @@ _GGUF_QUANT_SPECS: tuple[tuple[str, float], ...] = (
     ("Q4_K_S", 4.58),
     ("Q4_K", 4.70),
     ("Q4_1", 5.00),
+    ("Q4_0_4_4", 4.50),
+    ("Q4_0_4_8", 4.50),
+    ("Q4_0_8_8", 4.50),
     ("Q4_0", 4.50),
     ("Q5_K_XL", 5.80),
     ("Q5_K_L", 5.75),
@@ -148,6 +151,10 @@ _GGUF_QUANT_SPECS: tuple[tuple[str, float], ...] = (
     ("MXFP4", 4.25),
     ("TQ1_0", 1.69),
     ("TQ2_0", 2.06),
+    ("IQ1_BN", 1.56),
+    ("PTQ1_0", 1.60),
+    ("PQ2_0", 2.10),
+    ("NARIQ", 3.50),
     ("BF16", 16.0),
     ("FP16", 16.0),
     ("F16", 16.0),
@@ -170,6 +177,31 @@ _PREFERRED_GGUF_ORDER: tuple[str, ...] = (
     "IQ4_XS",
     "IQ4_NL",
     "Q4_0",
+)
+
+_VRAM_FIT_GGUF_QUALITY_ORDER: tuple[str, ...] = (
+    "Q8_0",
+    "UD-Q8_K_XL",
+    "Q6_K",
+    "UD-Q6_K_XL",
+    "Q5_K_M",
+    "UD-Q5_K_XL",
+    "Q4_K_M",
+    "UD-Q4_K_XL",
+    "Q4_K_S",
+    "MXFP4_MOE",
+    "MXFP4",
+    "IQ4_NL",
+    "IQ4_XS",
+    "Q4_0",
+    "UD-Q3_K_XL",
+    "Q3_K_M",
+    "Q3_K_S",
+    "IQ3_M",
+    "IQ3_S",
+    "IQ3_XS",
+    "UD-Q2_K_XL",
+    "Q2_K",
 )
 
 _SAFETENSORS_DTYPE_BYTES: dict[str, float] = {
@@ -607,6 +639,41 @@ def _select_default_gguf_quant(quants: list[dict[str, Any]]) -> dict[str, Any] |
         if pref.upper() in by_tag:
             return by_tag[pref.upper()]
     return quants[0]
+
+
+def select_gguf_quant_for_vram(
+    quants: list[dict[str, Any]],
+    target_vram_gib: float | None = None,
+    *,
+    headroom_ratio: float = 0.78,
+) -> dict[str, Any] | None:
+    """Pick the highest-quality GGUF quant fitting inside ``target_vram_gib * headroom_ratio``.
+
+    Falls back to ``_select_default_gguf_quant`` when VRAM is unknown or no quant fits completely
+    (so host RAM offload can handle oversized checkpoints instead of auto-picking 1-bit quants).
+    """
+    if not quants:
+        return None
+    if target_vram_gib is None or target_vram_gib <= 0:
+        return _select_default_gguf_quant(quants)
+
+    budget_gib = float(target_vram_gib) * headroom_ratio
+    fitting = [
+        q
+        for q in quants
+        if isinstance(q.get("size_gib"), (int, float)) and 0.0 < float(q["size_gib"]) <= budget_gib
+    ]
+    if not fitting:
+        return _select_default_gguf_quant(quants)
+
+    by_tag = {str(q["quant"]).upper(): q for q in fitting}
+    for pref in _VRAM_FIT_GGUF_QUALITY_ORDER:
+        if pref.upper() in by_tag:
+            return by_tag[pref.upper()]
+    return max(
+        fitting,
+        key=lambda q: (float(q["size_gib"]), float(q.get("bits_per_weight") or 0.0)),
+    )
 
 
 def _detect_safetensors_quant_and_dtype(

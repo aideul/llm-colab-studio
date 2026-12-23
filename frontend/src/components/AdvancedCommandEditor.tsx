@@ -248,9 +248,13 @@ function AdvancedCommandEditorBody({
         engine: "vllm" as const,
         vllmGpuUtil: getExtraFlagValue("vllm", extraVllmArgs, "--gpu-memory-utilization") || "0.92",
         vllmKvDtype: getExtraFlagValue("vllm", extraVllmArgs, "--kv-cache-dtype") || "auto",
+        vllmQuant: getExtraFlagValue("vllm", extraVllmArgs, "--quantization"),
         vllmBatchedTokens: getExtraFlagValue("vllm", extraVllmArgs, "--max-num-batched-tokens"),
         vllmToolParser: getExtraFlagValue("vllm", extraVllmArgs, "--tool-call-parser"),
         vllmReasoningParser: getExtraFlagValue("vllm", extraVllmArgs, "--reasoning-parser"),
+        vllmSpecMethod: getExtraFlagValue("vllm", extraVllmArgs, "--speculative-config.method"),
+        vllmSpecTokens: getExtraFlagValue("vllm", extraVllmArgs, "--speculative-config.num_speculative_tokens"),
+        vllmSpecModel: getExtraFlagValue("vllm", extraVllmArgs, "--speculative-config.model"),
         vllmChunkedPrefill: hasExtraBoolFlag("vllm", extraVllmArgs, "--enable-chunked-prefill"),
         vllmEnforceEager: hasExtraBoolFlag("vllm", extraVllmArgs, "--enforce-eager"),
         vllmTrustRemote: hasExtraBoolFlag("vllm", extraVllmArgs, "--trust-remote-code"),
@@ -261,10 +265,16 @@ function AdvancedCommandEditorBody({
         engine: "sglang" as const,
         sglangMemFrac: getExtraFlagValue("sglang", extraSglangArgs, "--mem-fraction-static") || "0.88",
         sglangKvDtype: getExtraFlagValue("sglang", extraSglangArgs, "--kv-cache-dtype") || "auto",
+        sglangQuant: getExtraFlagValue("sglang", extraSglangArgs, "--quantization"),
         sglangAttnBackend: getExtraFlagValue("sglang", extraSglangArgs, "--attention-backend"),
         sglangToolParser: getExtraFlagValue("sglang", extraSglangArgs, "--tool-call-parser"),
         sglangReasoningParser: getExtraFlagValue("sglang", extraSglangArgs, "--reasoning-parser"),
         sglangSchedulePolicy: getExtraFlagValue("sglang", extraSglangArgs, "--schedule-policy") || "lpm",
+        sglangSpecAlg: getExtraFlagValue("sglang", extraSglangArgs, "--speculative-algorithm"),
+        sglangSpecSteps: getExtraFlagValue("sglang", extraSglangArgs, "--speculative-num-steps"),
+        sglangSpecTopk: getExtraFlagValue("sglang", extraSglangArgs, "--speculative-eagle-topk"),
+        sglangSpecTokens: getExtraFlagValue("sglang", extraSglangArgs, "--speculative-num-draft-tokens"),
+        sglangSpecDraft: getExtraFlagValue("sglang", extraSglangArgs, "--speculative-draft-model-path"),
         sglangDisableRadix: hasExtraBoolFlag("sglang", extraSglangArgs, "--disable-radix-cache"),
         sglangDisableCudaGraph:
           hasExtraBoolFlag("sglang", extraSglangArgs, "--disable-cuda-graph") ||
@@ -280,8 +290,12 @@ function AdvancedCommandEditorBody({
         polyRamExpertsMib: getExtraFlagValue("polystrata", extraPolystrataArgs, "--ram-experts-mib"),
         polyVramReserveMib: getExtraFlagValue("polystrata", extraPolystrataArgs, "--vram-reserve-mib"),
         polyThreads: getExtraFlagValue("polystrata", extraPolystrataArgs, "--threads"),
+        polyDmtpWeights: getExtraFlagValue("polystrata", extraPolystrataArgs, "--dmtp-weights"),
         polyBasinKv: hasExtraBoolFlag("polystrata", extraPolystrataArgs, "--basinkv"),
         polyColdLut: hasExtraBoolFlag("polystrata", extraPolystrataArgs, "--cold-lut"),
+        polyVramPool: hasExtraBoolFlag("polystrata", extraPolystrataArgs, "--vram-pool"),
+        polyColdPrefetch: hasExtraBoolFlag("polystrata", extraPolystrataArgs, "--cold-expert-prefetch"),
+        polyDraftHeadQ4: hasExtraBoolFlag("polystrata", extraPolystrataArgs, "--draft-head-q4"),
         polyNoDraft: hasExtraBoolFlag("polystrata", extraPolystrataArgs, "--no-draft"),
         polyNoGraphs: hasExtraBoolFlag("polystrata", extraPolystrataArgs, "--no-graphs"),
         polyNoGpuExperts: hasExtraBoolFlag("polystrata", extraPolystrataArgs, "--no-gpu-experts"),
@@ -295,6 +309,14 @@ function AdvancedCommandEditorBody({
       llamaCacheK: getExtraFlagValue("llama_cpp", extraLlamaArgs, "--cache-type-k") || "q8_0",
       llamaCacheV: getExtraFlagValue("llama_cpp", extraLlamaArgs, "--cache-type-v") || "q8_0",
       llamaReasoningFmt: getExtraFlagValue("llama_cpp", extraLlamaArgs, "--reasoning-format") || "auto",
+      llamaReasoningBudget: getExtraFlagValue("llama_cpp", extraLlamaArgs, "--reasoning-budget"),
+      llamaNCpuMoe: getExtraFlagValue("llama_cpp", extraLlamaArgs, "--n-cpu-moe"),
+      llamaMoeCacheMib: getExtraFlagValue("llama_cpp", extraLlamaArgs, "--moe-cache-mib"),
+      llamaCpuMoe: hasExtraBoolFlag("llama_cpp", extraLlamaArgs, "--cpu-moe"),
+      llamaMoeCacheFit: hasExtraBoolFlag("llama_cpp", extraLlamaArgs, "--moe-cache-fit"),
+      llamaSpecType: getExtraFlagValue("llama_cpp", extraLlamaArgs, "--spec-type"),
+      llamaSpecMax: getExtraFlagValue("llama_cpp", extraLlamaArgs, "--spec-draft-n-max"),
+      llamaSpecDraftHf: getExtraFlagValue("llama_cpp", extraLlamaArgs, "--spec-draft-hf"),
       llamaJinja: hasExtraBoolFlag("llama_cpp", extraLlamaArgs, "--jinja"),
     };
   }, [engine, extraVllmArgs, extraSglangArgs, extraLlamaArgs, extraPolystrataArgs]);
@@ -416,6 +438,117 @@ function AdvancedCommandEditorBody({
                   )
                 }
               />
+
+              <FlagSelect
+                id="vllm-quantization"
+                label="Quantization (--quantization)"
+                value={parsedFlags.vllmQuant}
+                emptySentinel={SENTINEL_AUTO}
+                options={[
+                  { value: SENTINEL_AUTO, label: "Auto (Default)" },
+                  { value: "fp8", label: "fp8" },
+                  { value: "modelopt_fp4", label: "modelopt_fp4 (NVFP4)" },
+                  { value: "mxfp4", label: "mxfp4" },
+                  { value: "compressed-tensors", label: "compressed-tensors" },
+                  { value: "fp4", label: "fp4" },
+                  { value: "awq", label: "awq" },
+                  { value: "gptq", label: "gptq" },
+                  { value: "awq_marlin", label: "awq_marlin" },
+                  { value: "gptq_marlin", label: "gptq_marlin" },
+                  { value: "bitsandbytes", label: "bitsandbytes" },
+                ]}
+                onChange={(val) =>
+                  onUpdateEngineExtraArgs(
+                    "vllm",
+                    updateExtraValueFlag("vllm", extraVllmArgs, "--quantization", val)
+                  )
+                }
+              />
+
+              <FlagSelect
+                id="vllm-spec-method"
+                label="Speculative Method (--speculative-config.method)"
+                value={parsedFlags.vllmSpecMethod}
+                emptySentinel={SENTINEL_NONE}
+                options={[
+                  { value: SENTINEL_NONE, label: "None" },
+                  { value: "mtp", label: "mtp (Native)" },
+                  { value: "eagle3", label: "eagle3" },
+                  { value: "dflash", label: "dflash" },
+                  { value: "draft_model", label: "draft_model" },
+                  { value: "ngram", label: "ngram" },
+                  { value: "suffix", label: "suffix" },
+                ]}
+                onChange={(val) => {
+                  let next = updateExtraValueFlag("vllm", extraVllmArgs, "--speculative-config.method", val);
+                  if (!val) {
+                    next = updateExtraValueFlag("vllm", next, "--speculative-config.num_speculative_tokens", "");
+                    next = updateExtraValueFlag("vllm", next, "--speculative-config.model", "");
+                  } else if (val === "ngram" || val === "suffix") {
+                    next = updateExtraValueFlag("vllm", next, "--speculative-config.model", "");
+                  }
+                  onUpdateEngineExtraArgs("vllm", next);
+                }}
+              />
+
+              {parsedFlags.vllmSpecMethod ? (
+                <div className="flex flex-col gap-1.5">
+                  <FieldLabel
+                    htmlFor="vllm-spec-tokens"
+                    label="Speculative Tokens (1–16)"
+                  />
+                  <Input
+                    id="vllm-spec-tokens"
+                    type="number"
+                    min={1}
+                    max={16}
+                    step={1}
+                    placeholder="3"
+                    className="font-mono text-xs"
+                    value={parsedFlags.vllmSpecTokens}
+                    onChange={(e) =>
+                      onUpdateEngineExtraArgs(
+                        "vllm",
+                        updateExtraValueFlag(
+                          "vllm",
+                          extraVllmArgs,
+                          "--speculative-config.num_speculative_tokens",
+                          e.target.value
+                        )
+                      )
+                    }
+                  />
+                </div>
+              ) : null}
+
+              {parsedFlags.vllmSpecMethod &&
+              parsedFlags.vllmSpecMethod !== "ngram" &&
+              parsedFlags.vllmSpecMethod !== "suffix" ? (
+                <div className="flex flex-col gap-1.5">
+                  <FieldLabel
+                    htmlFor="vllm-spec-model"
+                    label="Draft Model (org/repo)"
+                  />
+                  <Input
+                    id="vllm-spec-model"
+                    type="text"
+                    placeholder="Optional for mtp"
+                    className="font-mono text-xs"
+                    value={parsedFlags.vllmSpecModel}
+                    onChange={(e) =>
+                      onUpdateEngineExtraArgs(
+                        "vllm",
+                        updateExtraValueFlag(
+                          "vllm",
+                          extraVllmArgs,
+                          "--speculative-config.model",
+                          e.target.value
+                        )
+                      )
+                    }
+                  />
+                </div>
+              ) : null}
             </div>
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
@@ -583,6 +716,146 @@ function AdvancedCommandEditorBody({
                   )
                 }
               />
+
+              <FlagSelect
+                id="sglang-quantization"
+                label="Quantization (--quantization)"
+                value={parsedFlags.sglangQuant}
+                emptySentinel={SENTINEL_AUTO}
+                options={[
+                  { value: SENTINEL_AUTO, label: "Auto (Default)" },
+                  { value: "fp8", label: "fp8" },
+                  { value: "modelopt_fp4", label: "modelopt_fp4 (NVFP4)" },
+                  { value: "mxfp4", label: "mxfp4" },
+                  { value: "compressed-tensors", label: "compressed-tensors" },
+                  { value: "w8a8_fp8", label: "w8a8_fp8" },
+                  { value: "w8a8_int8", label: "w8a8_int8" },
+                  { value: "awq", label: "awq" },
+                  { value: "gptq", label: "gptq" },
+                  { value: "awq_marlin", label: "awq_marlin" },
+                  { value: "gptq_marlin", label: "gptq_marlin" },
+                  { value: "bitsandbytes", label: "bitsandbytes" },
+                ]}
+                onChange={(val) =>
+                  onUpdateEngineExtraArgs(
+                    "sglang",
+                    updateExtraValueFlag("sglang", extraSglangArgs, "--quantization", val)
+                  )
+                }
+              />
+
+              <FlagSelect
+                id="sglang-spec-alg"
+                label="Speculative Algorithm (--speculative-algorithm)"
+                value={parsedFlags.sglangSpecAlg}
+                emptySentinel={SENTINEL_NONE}
+                options={[
+                  { value: SENTINEL_NONE, label: "None" },
+                  { value: "EAGLE3", label: "EAGLE3" },
+                  { value: "EAGLE", label: "EAGLE" },
+                  { value: "NEXTN", label: "NEXTN (MTP)" },
+                  { value: "DFLASH", label: "DFLASH" },
+                  { value: "STANDALONE", label: "STANDALONE" },
+                  { value: "NGRAM", label: "NGRAM" },
+                ]}
+                onChange={(val) => {
+                  let next = updateExtraValueFlag("sglang", extraSglangArgs, "--speculative-algorithm", val);
+                  if (!val) {
+                    next = updateExtraValueFlag("sglang", next, "--speculative-num-steps", "");
+                    next = updateExtraValueFlag("sglang", next, "--speculative-eagle-topk", "");
+                    next = updateExtraValueFlag("sglang", next, "--speculative-num-draft-tokens", "");
+                    next = updateExtraValueFlag("sglang", next, "--speculative-draft-model-path", "");
+                  } else if (val === "NGRAM") {
+                    next = updateExtraValueFlag("sglang", next, "--speculative-draft-model-path", "");
+                  }
+                  onUpdateEngineExtraArgs("sglang", next);
+                }}
+              />
+
+              {parsedFlags.sglangSpecAlg ? (
+                <>
+                  <div className="flex flex-col gap-1.5">
+                    <FieldLabel htmlFor="sglang-spec-steps" label="Speculative Steps (1–16)" />
+                    <Input
+                      id="sglang-spec-steps"
+                      type="number"
+                      min={1}
+                      max={16}
+                      step={1}
+                      placeholder="Auto"
+                      className="font-mono text-xs"
+                      value={parsedFlags.sglangSpecSteps}
+                      onChange={(e) =>
+                        onUpdateEngineExtraArgs(
+                          "sglang",
+                          updateExtraValueFlag("sglang", extraSglangArgs, "--speculative-num-steps", e.target.value)
+                        )
+                      }
+                    />
+                  </div>
+                  <div className="flex flex-col gap-1.5">
+                    <FieldLabel htmlFor="sglang-spec-topk" label="EAGLE Top-K (1–16)" />
+                    <Input
+                      id="sglang-spec-topk"
+                      type="number"
+                      min={1}
+                      max={16}
+                      step={1}
+                      placeholder="Auto"
+                      className="font-mono text-xs"
+                      value={parsedFlags.sglangSpecTopk}
+                      onChange={(e) =>
+                        onUpdateEngineExtraArgs(
+                          "sglang",
+                          updateExtraValueFlag("sglang", extraSglangArgs, "--speculative-eagle-topk", e.target.value)
+                        )
+                      }
+                    />
+                  </div>
+                  <div className="flex flex-col gap-1.5">
+                    <FieldLabel htmlFor="sglang-spec-tokens" label="Draft Tokens (1–64)" />
+                    <Input
+                      id="sglang-spec-tokens"
+                      type="number"
+                      min={1}
+                      max={64}
+                      step={1}
+                      placeholder="Auto"
+                      className="font-mono text-xs"
+                      value={parsedFlags.sglangSpecTokens}
+                      onChange={(e) =>
+                        onUpdateEngineExtraArgs(
+                          "sglang",
+                          updateExtraValueFlag("sglang", extraSglangArgs, "--speculative-num-draft-tokens", e.target.value)
+                        )
+                      }
+                    />
+                  </div>
+                  {parsedFlags.sglangSpecAlg !== "NGRAM" ? (
+                    <div className="flex flex-col gap-1.5">
+                      <FieldLabel htmlFor="sglang-spec-draft" label="Draft Model (org/repo)" />
+                      <Input
+                        id="sglang-spec-draft"
+                        type="text"
+                        placeholder="Optional for NEXTN"
+                        className="font-mono text-xs"
+                        value={parsedFlags.sglangSpecDraft}
+                        onChange={(e) =>
+                          onUpdateEngineExtraArgs(
+                            "sglang",
+                            updateExtraValueFlag(
+                              "sglang",
+                              extraSglangArgs,
+                              "--speculative-draft-model-path",
+                              e.target.value
+                            )
+                          )
+                        }
+                      />
+                    </div>
+                  ) : null}
+                </>
+              ) : null}
             </div>
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
@@ -634,8 +907,13 @@ function AdvancedCommandEditorBody({
                 emptySentinel={SENTINEL_AUTO}
                 options={[
                   { value: SENTINEL_AUTO, label: "Auto (Model Default)" },
-                  { value: "f16", label: "f16" },
+                  { value: "fp16", label: "fp16" },
                   { value: "q8_0", label: "q8_0" },
+                  { value: "q4_0", label: "q4_0" },
+                  { value: "nvfp4", label: "nvfp4 (Blackwell/SM80+)" },
+                  { value: "int8", label: "int8" },
+                  { value: "int8k", label: "int8k" },
+                  { value: "fp8", label: "fp8" },
                 ]}
                 onChange={(val) =>
                   onUpdateEngineExtraArgs(
@@ -651,7 +929,7 @@ function AdvancedCommandEditorBody({
                   id="poly-ram-experts"
                   type="number"
                   min={-1}
-                  max={524288}
+                  max={262144}
                   step={512}
                   placeholder="Auto"
                   className="font-mono text-xs"
@@ -670,8 +948,8 @@ function AdvancedCommandEditorBody({
                 <Input
                   id="poly-vram-reserve"
                   type="number"
-                  min={256}
-                  max={65536}
+                  min={0}
+                  max={32768}
                   step={128}
                   placeholder="Auto"
                   className="font-mono text-xs"
@@ -691,9 +969,9 @@ function AdvancedCommandEditorBody({
                   id="poly-threads"
                   type="number"
                   min={1}
-                  max={128}
+                  max={64}
                   step={1}
-                  placeholder="Auto (70%)"
+                  placeholder="Auto (Physical Cores)"
                   className="font-mono text-xs"
                   value={parsedFlags.polyThreads}
                   onChange={(e) =>
@@ -704,6 +982,26 @@ function AdvancedCommandEditorBody({
                   }
                 />
               </div>
+
+              <FlagSelect
+                id="poly-dmtp-weights"
+                label="DMTP Draft Weights (--dmtp-weights)"
+                value={parsedFlags.polyDmtpWeights}
+                emptySentinel={SENTINEL_AUTO}
+                options={[
+                  { value: SENTINEL_AUTO, label: "Auto (Default)" },
+                  { value: "auto", label: "auto" },
+                  { value: "nvfp4", label: "nvfp4" },
+                  { value: "q8", label: "q8" },
+                  { value: "bf16", label: "bf16" },
+                ]}
+                onChange={(val) =>
+                  onUpdateEngineExtraArgs(
+                    "polystrata",
+                    updateExtraValueFlag("polystrata", extraPolystrataArgs, "--dmtp-weights", val)
+                  )
+                }
+              />
             </div>
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
@@ -728,6 +1026,42 @@ function AdvancedCommandEditorBody({
                   onUpdateEngineExtraArgs(
                     "polystrata",
                     updateExtraBoolFlag("polystrata", extraPolystrataArgs, "--cold-lut", checked)
+                  )
+                }
+              />
+              <FlagSwitchCard
+                id="poly-vram-pool"
+                title="Pre-allocate VRAM Pool"
+                flag="--vram-pool"
+                checked={parsedFlags.polyVramPool}
+                onCheckedChange={(checked) =>
+                  onUpdateEngineExtraArgs(
+                    "polystrata",
+                    updateExtraBoolFlag("polystrata", extraPolystrataArgs, "--vram-pool", checked)
+                  )
+                }
+              />
+              <FlagSwitchCard
+                id="poly-cold-prefetch"
+                title="Cold Expert Prefetch"
+                flag="--cold-expert-prefetch"
+                checked={parsedFlags.polyColdPrefetch}
+                onCheckedChange={(checked) =>
+                  onUpdateEngineExtraArgs(
+                    "polystrata",
+                    updateExtraBoolFlag("polystrata", extraPolystrataArgs, "--cold-expert-prefetch", checked)
+                  )
+                }
+              />
+              <FlagSwitchCard
+                id="poly-draft-head-q4"
+                title="Q4 Draft LM Head"
+                flag="--draft-head-q4"
+                checked={parsedFlags.polyDraftHeadQ4}
+                onCheckedChange={(checked) =>
+                  onUpdateEngineExtraArgs(
+                    "polystrata",
+                    updateExtraBoolFlag("polystrata", extraPolystrataArgs, "--draft-head-q4", checked)
                   )
                 }
               />
@@ -823,8 +1157,11 @@ function AdvancedCommandEditorBody({
                 value={parsedFlags.llamaCacheK}
                 options={[
                   { value: "q8_0", label: "q8_0" },
+                  { value: "f8_e4m3", label: "f8_e4m3 (FP8)" },
                   { value: "f16", label: "f16" },
                   { value: "bf16", label: "bf16" },
+                  { value: "q5_1", label: "q5_1" },
+                  { value: "q5_0", label: "q5_0" },
                   { value: "q4_0", label: "q4_0" },
                   { value: "q4_1", label: "q4_1" },
                   { value: "iq4_nl", label: "iq4_nl" },
@@ -843,8 +1180,11 @@ function AdvancedCommandEditorBody({
                 value={parsedFlags.llamaCacheV}
                 options={[
                   { value: "q8_0", label: "q8_0" },
+                  { value: "f8_e4m3", label: "f8_e4m3 (FP8)" },
                   { value: "f16", label: "f16" },
                   { value: "bf16", label: "bf16" },
+                  { value: "q5_1", label: "q5_1" },
+                  { value: "q5_0", label: "q5_0" },
                   { value: "q4_0", label: "q4_0" },
                   { value: "q4_1", label: "q4_1" },
                   { value: "iq4_nl", label: "iq4_nl" },
@@ -873,6 +1213,134 @@ function AdvancedCommandEditorBody({
                   )
                 }
               />
+
+              <div className="flex flex-col gap-1.5">
+                <FieldLabel htmlFor="llama-reasoning-budget" label="Reasoning Budget (--reasoning-budget)" />
+                <Input
+                  id="llama-reasoning-budget"
+                  type="number"
+                  min={-1}
+                  max={32768}
+                  step={1}
+                  placeholder="-1 (Unlimited)"
+                  className="font-mono text-xs"
+                  value={parsedFlags.llamaReasoningBudget}
+                  onChange={(e) =>
+                    onUpdateEngineExtraArgs(
+                      "llama_cpp",
+                      updateExtraValueFlag("llama_cpp", extraLlamaArgs, "--reasoning-budget", e.target.value)
+                    )
+                  }
+                />
+              </div>
+
+              <div className="flex flex-col gap-1.5">
+                <FieldLabel htmlFor="llama-n-cpu-moe" label="CPU MoE Layers (--n-cpu-moe / -ncmoe)" />
+                <Input
+                  id="llama-n-cpu-moe"
+                  type="number"
+                  min={0}
+                  max={256}
+                  step={1}
+                  placeholder="Off"
+                  className="font-mono text-xs"
+                  value={parsedFlags.llamaNCpuMoe}
+                  onChange={(e) => {
+                    let next = updateExtraValueFlag("llama_cpp", extraLlamaArgs, "--n-cpu-moe", e.target.value);
+                    if (e.target.value.trim() !== "") {
+                      next = updateExtraBoolFlag("llama_cpp", next, "--cpu-moe", false);
+                    }
+                    onUpdateEngineExtraArgs("llama_cpp", next);
+                  }}
+                />
+              </div>
+
+              <div className="flex flex-col gap-1.5">
+                <FieldLabel htmlFor="llama-moe-cache-mib" label="MoE VRAM Cache MiB (--moe-cache-mib)" />
+                <Input
+                  id="llama-moe-cache-mib"
+                  type="number"
+                  min={0}
+                  max={65536}
+                  step={256}
+                  placeholder="Auto"
+                  className="font-mono text-xs"
+                  value={parsedFlags.llamaMoeCacheMib}
+                  onChange={(e) =>
+                    onUpdateEngineExtraArgs(
+                      "llama_cpp",
+                      updateExtraValueFlag("llama_cpp", extraLlamaArgs, "--moe-cache-mib", e.target.value)
+                    )
+                  }
+                />
+              </div>
+
+              <FlagSelect
+                id="llama-spec-type"
+                label="Speculative Type (--spec-type)"
+                value={parsedFlags.llamaSpecType}
+                emptySentinel={SENTINEL_NONE}
+                options={[
+                  { value: SENTINEL_NONE, label: "None" },
+                  { value: "draft-mtp", label: "draft-mtp" },
+                  { value: "draft-simple", label: "draft-simple" },
+                  { value: "draft-eagle3", label: "draft-eagle3" },
+                  { value: "draft-dflash", label: "draft-dflash" },
+                  { value: "draft-dflash2", label: "draft-dflash2" },
+                  { value: "ngram-simple", label: "ngram-simple" },
+                  { value: "ngram-map-k", label: "ngram-map-k" },
+                  { value: "ngram-mod", label: "ngram-mod" },
+                  { value: "ngram-cache", label: "ngram-cache" },
+                ]}
+                onChange={(val) => {
+                  let next = updateExtraValueFlag("llama_cpp", extraLlamaArgs, "--spec-type", val);
+                  if (!val || val === "none") {
+                    next = updateExtraValueFlag("llama_cpp", next, "--spec-draft-n-max", "");
+                    next = updateExtraValueFlag("llama_cpp", next, "--spec-draft-hf", "");
+                  }
+                  onUpdateEngineExtraArgs("llama_cpp", next);
+                }}
+              />
+
+              {parsedFlags.llamaSpecType && parsedFlags.llamaSpecType !== "none" ? (
+                <>
+                  <div className="flex flex-col gap-1.5">
+                    <FieldLabel htmlFor="llama-spec-max" label="Max Draft Tokens (--spec-draft-n-max)" />
+                    <Input
+                      id="llama-spec-max"
+                      type="number"
+                      min={1}
+                      max={64}
+                      step={1}
+                      placeholder="Auto"
+                      className="font-mono text-xs"
+                      value={parsedFlags.llamaSpecMax}
+                      onChange={(e) =>
+                        onUpdateEngineExtraArgs(
+                          "llama_cpp",
+                          updateExtraValueFlag("llama_cpp", extraLlamaArgs, "--spec-draft-n-max", e.target.value)
+                        )
+                      }
+                    />
+                  </div>
+                  <div className="flex flex-col gap-1.5">
+                    <FieldLabel htmlFor="llama-spec-draft-hf" label="Draft HF Repo (--spec-draft-hf)" />
+                    <Input
+                      id="llama-spec-draft-hf"
+                      type="text"
+                      placeholder="Optional org/repo"
+                      className="font-mono text-xs"
+                      value={parsedFlags.llamaSpecDraftHf}
+                      onChange={(e) =>
+                        onUpdateEngineExtraArgs(
+                          "llama_cpp",
+                          updateExtraValueFlag("llama_cpp", extraLlamaArgs, "--spec-draft-hf", e.target.value)
+                        )
+                      }
+                    />
+                  </div>
+                </>
+              ) : null}
             </div>
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
@@ -885,6 +1353,31 @@ function AdvancedCommandEditorBody({
                   onUpdateEngineExtraArgs(
                     "llama_cpp",
                     updateExtraBoolFlag("llama_cpp", extraLlamaArgs, "--jinja", checked)
+                  )
+                }
+              />
+              <FlagSwitchCard
+                id="llama-cpu-moe"
+                title="All MoE Experts on CPU"
+                flag="--cpu-moe"
+                checked={parsedFlags.llamaCpuMoe}
+                onCheckedChange={(checked) => {
+                  let next = updateExtraBoolFlag("llama_cpp", extraLlamaArgs, "--cpu-moe", checked);
+                  if (checked) {
+                    next = updateExtraValueFlag("llama_cpp", next, "--n-cpu-moe", "");
+                  }
+                  onUpdateEngineExtraArgs("llama_cpp", next);
+                }}
+              />
+              <FlagSwitchCard
+                id="llama-moe-cache-fit"
+                title="Auto-Fit MoE Cache"
+                flag="--moe-cache-fit"
+                checked={parsedFlags.llamaMoeCacheFit}
+                onCheckedChange={(checked) =>
+                  onUpdateEngineExtraArgs(
+                    "llama_cpp",
+                    updateExtraBoolFlag("llama_cpp", extraLlamaArgs, "--moe-cache-fit", checked)
                   )
                 }
               />

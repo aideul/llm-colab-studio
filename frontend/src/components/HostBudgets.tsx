@@ -4,6 +4,7 @@ import { cn } from "@/lib/utils";
 const OFFLOAD_LABEL: Record<NonNullable<RamOffloadPlan["mode"]>, string> = {
   cpu_offload_gb: "Weights",
   weight_layers: "Layers",
+  moe_experts: "MoE Experts",
   expert_tier: "Experts",
   kv_hicache: "KV HiCache",
 };

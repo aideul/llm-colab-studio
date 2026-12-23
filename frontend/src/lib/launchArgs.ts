@@ -87,7 +87,15 @@ const BOOL_FLAGS_BY_ENGINE: Record<EngineId, Set<string>> = {
     "--ple-offload-embedding",
     "--no-ple-offload-embedding",
   ]),
-  llama_cpp: new Set(["--jinja", "--cont-batching", "-cb", "--mlock", "--no-mmap", "--cpu-moe"]),
+  llama_cpp: new Set([
+    "--jinja",
+    "--cont-batching",
+    "-cb",
+    "--mlock",
+    "--no-mmap",
+    "--cpu-moe",
+    "--moe-cache-fit",
+  ]),
   polystrata: new Set([
     "--basinkv",
     "--kv-whole",
@@ -97,6 +105,9 @@ const BOOL_FLAGS_BY_ENGINE: Record<EngineId, Set<string>> = {
     "--cold-lut",
     "--lock-experts",
     "--ple-direct",
+    "--vram-pool",
+    "--cold-expert-prefetch",
+    "--draft-head-q4",
   ]),
 };
 
@@ -109,6 +120,7 @@ const LLAMA_FLAG_ALIASES: Record<string, string> = {
   "-ctv": "--cache-type-v",
   "-cb": "--cont-batching",
   "-t": "--threads",
+  "-ncmoe": "--n-cpu-moe",
 };
 
 interface ParsedExtraToken {
@@ -209,6 +221,10 @@ function mergeExtraFlagString(engine: EngineId, baseRaw: string, overrideRaw: st
   const overItems = parseExtraTokens(engine, overrideRaw);
   if (overItems.length === 0) return serializeExtraTokens(baseItems);
   const overSet = new Set(overItems.map((it) => it.flag));
+  if (engine === "llama_cpp") {
+    if (overSet.has("--cpu-moe")) overSet.add("--n-cpu-moe");
+    if (overSet.has("--n-cpu-moe")) overSet.add("--cpu-moe");
+  }
   const merged = baseItems.filter((it) => !overSet.has(it.flag));
   merged.push(...overItems);
   return serializeExtraTokens(merged);

@@ -131,6 +131,7 @@ function buildPreviewReqKey(params: {
   maxLen: number;
   kvDtypeForPreview: string;
   gpuMemUtilForPreview: number;
+  extraArgsForPreview?: string;
   enableRamOffload: boolean;
   gpuChainKey: string;
   modelMetaKey: string;
@@ -492,6 +493,32 @@ export function ModelScalingTab({
   const gpuChainKeyRef = useRef<string>(gpuChainKey);
   gpuChainKeyRef.current = gpuChainKey;
 
+  const specHintForPreview = useMemo(() => {
+    if (engine === "vllm") {
+      const m = getExtraFlagValue("vllm", activeExtraArgs, "--speculative-config.method");
+      if (!m) return "";
+      const k = getExtraFlagValue("vllm", activeExtraArgs, "--speculative-config.num_speculative_tokens");
+      const mdl = getExtraFlagValue("vllm", activeExtraArgs, "--speculative-config.model");
+      return `vllm:${m}:${k}:${mdl}`;
+    }
+    if (engine === "sglang") {
+      const a = getExtraFlagValue("sglang", activeExtraArgs, "--speculative-algorithm");
+      if (!a) return "";
+      const s = getExtraFlagValue("sglang", activeExtraArgs, "--speculative-num-steps");
+      const d = getExtraFlagValue("sglang", activeExtraArgs, "--speculative-num-draft-tokens");
+      const mdl = getExtraFlagValue("sglang", activeExtraArgs, "--speculative-draft-model-path");
+      return `sglang:${a}:${s}:${d}:${mdl}`;
+    }
+    if (engine === "llama_cpp") {
+      const t = getExtraFlagValue("llama_cpp", activeExtraArgs, "--spec-type");
+      if (!t || t === "none") return "";
+      const n = getExtraFlagValue("llama_cpp", activeExtraArgs, "--spec-draft-n-max");
+      const mdl = getExtraFlagValue("llama_cpp", activeExtraArgs, "--spec-draft-hf");
+      return `llama:${t}:${n}:${mdl}`;
+    }
+    return "";
+  }, [engine, activeExtraArgs]);
+
   const currentPreviewReqKey = buildPreviewReqKey({
     engine,
     model: model.trim(),
@@ -501,6 +528,7 @@ export function ModelScalingTab({
     maxLen,
     kvDtypeForPreview,
     gpuMemUtilForPreview,
+    extraArgsForPreview: specHintForPreview,
     enableRamOffload,
     gpuChainKey,
     modelMetaKey,
@@ -525,6 +553,7 @@ export function ModelScalingTab({
       maxLen,
       kvDtypeForPreview,
       gpuMemUtilForPreview,
+      extraArgsForPreview: specHintForPreview,
       enableRamOffload,
       gpuChainKey,
       modelMetaKey,
@@ -544,6 +573,7 @@ export function ModelScalingTab({
         max_model_len: maxLen,
         gguf_file: engine === "llama_cpp" || engine === "polystrata" ? ggufFile.trim() || undefined : undefined,
         gguf_quant: engine === "llama_cpp" || engine === "polystrata" ? ggufQuant || undefined : undefined,
+        extra_args: activeExtraArgs.trim() || undefined,
         kv_cache_dtype: kvDtypeForPreview,
         gpu_mem_util: gpuMemUtilForPreview,
         enable_ram_offload: enableRamOffload,
@@ -581,6 +611,8 @@ export function ModelScalingTab({
     maxLen,
     kvDtypeForPreview,
     gpuMemUtilForPreview,
+    specHintForPreview,
+    activeExtraArgs,
     enableRamOffload,
     gpuChainKey,
     modelMetaKey,
@@ -846,6 +878,7 @@ export function ModelScalingTab({
           engine: engineRef.current,
           gguf_quant: overrideRepo ? undefined : ggufQuant || undefined,
           max_model_len: maxLenRef.current,
+          gpu_tier: liveGpuName ? undefined : (gpuChainKeyRef.current ? gpuChainKeyRef.current.split(",")[0] : undefined),
           enable_ram_offload: enableRamOffloadRef.current,
         }),
         signal: controller.signal,

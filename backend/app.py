@@ -53,7 +53,7 @@ from backend.colab_engine import (
     ColabDisconnectBlockedError,
     ColabEngineController,
 )
-from backend.concurrency import calculate_concurrency
+from backend.concurrency import GPU_TOTAL_VRAM_GIB, _resolve_gpu_tier, calculate_concurrency
 from backend.db import (
     RuntimeConfigRow,
     User,
@@ -70,7 +70,7 @@ from backend.db import (
     record_audit,
     request_id_ctx,
 )
-from backend.hf_inspector import inspect_hf_model, sanitize_model_meta
+from backend.hf_inspector import inspect_hf_model, sanitize_model_meta, select_gguf_quant_for_vram
 from backend.launch_args import (
     extract_extra_arg_values,
     get_allowed_args_schema,
@@ -696,7 +696,7 @@ async def api_model_inspect(
         vm = dict(remote.get("vm") or {})
         sessions = list(ctrl.state.get("sessions") or [])
 
-    inspection = await asyncio.to_thread(inspect_hf_model, clean_model, hf_token, 10.0, clean_subpath)
+    inspection = dict(await asyncio.to_thread(inspect_hf_model, clean_model, hf_token, 10.0, clean_subpath))
 
     try:
         eff_engine = (
@@ -720,21 +720,42 @@ async def api_model_inspect(
 
     hint_cfg = dict(cfg)
     hint_cfg["engine"] = eff_engine
-    gpu_mem_util, cfg_kv_dtype = ctrl._extract_concurrency_hints(hint_cfg)
+    gpu_mem_util, cfg_kv_dtype, spec_tokens, spec_ext = ctrl._extract_full_concurrency_hints(hint_cfg)
     eff_kv_dtype = payload.kv_cache_dtype if payload.kv_cache_dtype is not None else cfg_kv_dtype
-    eff_gguf_quant = payload.gguf_quant or inspection.get("selected_gguf_quant")
     eff_ram_offload = (
         bool(payload.enable_ram_offload)
         if payload.enable_ram_offload is not None
         else bool(cfg.get("enable_ram_offload", False))
     )
     active_hw = payload.gpu_tier or gpu.get("name") or (sessions[0].get("hardware") if sessions else None)
+    detected_vram_mib = gpu.get("mem_total_mib") if not payload.gpu_tier else None
+    if detected_vram_mib and float(detected_vram_mib) > 1024:
+        target_vram_gib = round(float(detected_vram_mib) / 1024.0, 2)
+    else:
+        target_vram_gib = GPU_TOTAL_VRAM_GIB.get(_resolve_gpu_tier(active_hw, cfg["gpu_chain"]), 80.0)
+
+    if (
+        inspection.get("verified")
+        and inspection.get("format") == "gguf"
+        and not payload.gguf_quant
+        and inspection.get("gguf_quants")
+    ):
+        chosen_q = select_gguf_quant_for_vram(inspection["gguf_quants"], target_vram_gib)
+        if chosen_q is not None:
+            q_tag = str(chosen_q["quant"])
+            q_bits = chosen_q.get("bits_per_weight")
+            inspection["selected_gguf_quant"] = q_tag
+            inspection["weights_gib"] = chosen_q.get("size_gib")
+            inspection["detected_bits"] = q_bits
+            inspection["precision_label"] = f"{q_tag} (~{q_bits:g}-bit)" if q_bits else q_tag
+
+    eff_gguf_quant = payload.gguf_quant or inspection.get("selected_gguf_quant")
 
     concurrency = calculate_concurrency(
         model_id=clean_model,
         max_model_len=eff_max_len,
         gpu_name_or_tier=active_hw,
-        detected_vram_mib=gpu.get("mem_total_mib") if not payload.gpu_tier else None,
+        detected_vram_mib=detected_vram_mib,
         gpu_chain=cfg["gpu_chain"],
         gpu_mem_util=gpu_mem_util,
         engine=eff_engine,
@@ -749,6 +770,8 @@ async def api_model_inspect(
             cfg,
             enable_ram_offload=eff_ram_offload,
         ),
+        speculative_tokens=spec_tokens,
+        speculative_has_external_draft=spec_ext,
     )
     return {"inspection": inspection, "concurrency": concurrency}
 
@@ -832,7 +855,7 @@ async def api_concurrency_preview(
 
     hint_cfg = dict(cfg)
     hint_cfg["engine"] = engine_name
-    gpu_mem_util, kv_cache_dtype = ctrl._extract_concurrency_hints(hint_cfg)
+    gpu_mem_util, kv_cache_dtype, spec_tokens, spec_ext = ctrl._extract_full_concurrency_hints(hint_cfg)
     if payload.get("extra_args") is not None:
         try:
             extra_vals = extract_extra_arg_values(engine_name, str(payload.get("extra_args") or ""))
@@ -851,6 +874,7 @@ async def api_concurrency_preview(
                     kv_cache_dtype = str(ctk) if ctk == ctv else f"{ctk}/{ctv}"
                 elif ctk or ctv:
                     kv_cache_dtype = str(ctk or ctv)
+            spec_tokens, spec_ext = ctrl._extract_speculative_hints(engine_name, extra_vals)
         except ValueError as ve:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(ve))
 
@@ -920,6 +944,8 @@ async def api_concurrency_preview(
             cfg,
             enable_ram_offload=enable_ram_offload,
         ),
+        speculative_tokens=spec_tokens,
+        speculative_has_external_draft=spec_ext,
     )
 
 

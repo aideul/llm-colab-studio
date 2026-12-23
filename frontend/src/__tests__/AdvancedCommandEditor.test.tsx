@@ -87,11 +87,25 @@ describe("AdvancedCommandEditor numeric drafts and ModelScalingTab fixes", () =>
     fireEvent.blur(ngl);
     expect(ngl.value).toBe("999");
 
-    // Switch to PolyStrata and toggle --basinkv
+    // Test --reasoning-budget and mutual exclusion between --n-cpu-moe and --cpu-moe
+    const budget = screen.getByLabelText(/Reasoning Budget/i) as HTMLInputElement;
+    fireEvent.change(budget, { target: { value: "2048" } });
+    expect(screen.getByTestId("llama-raw").textContent).toContain("--reasoning-budget 2048");
+
+    const nCpuMoe = screen.getByLabelText(/CPU MoE Layers/i) as HTMLInputElement;
+    fireEvent.change(nCpuMoe, { target: { value: "16" } });
+    expect(screen.getByTestId("llama-raw").textContent).toContain("--n-cpu-moe 16");
+    fireEvent.click(screen.getByLabelText(/All MoE Experts on CPU/i));
+    expect(screen.getByTestId("llama-raw").textContent).toContain("--cpu-moe");
+    expect(screen.getByTestId("llama-raw").textContent).not.toContain("--n-cpu-moe");
+
+    // Switch to PolyStrata and toggle --basinkv and --vram-pool
     fireEvent.click(screen.getByRole("button", { name: /Switch to PolyStrata/i }));
     const basin = screen.getByLabelText(/Basin KV Compression/i);
     fireEvent.click(basin);
     expect(screen.getByTestId("poly-raw").textContent).toContain("--basinkv");
+    fireEvent.click(screen.getByLabelText(/Pre-allocate VRAM Pool/i));
+    expect(screen.getByTestId("poly-raw").textContent).toContain("--vram-pool");
   });
 
   it("does not fire redundant /api/concurrency/preview on mount, awaits onSaved before onRestartEngine, and strips L4/T4 for high-VRAM vLLM save", async () => {

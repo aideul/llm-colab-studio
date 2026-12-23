@@ -147,7 +147,10 @@ CURATED_MODEL_PROFILES: dict[str, dict[str, Any]] = {
 _LLAMA_KV_BYTES_PER_ELEM: dict[str, tuple[float, str]] = {
     "f16": (2.0, "F16 KV (16-bit)"),
     "bf16": (2.0, "BF16 KV (16-bit)"),
+    "f8_e4m3": (1.0, "FP8 E4M3 KV (8-bit)"),
     "q8_0": (1.0625, "Q8_0 KV (8-bit)"),
+    "q5_1": (0.75, "Q5_1 KV (5-bit)"),
+    "q5_0": (0.6875, "Q5_0 KV (5-bit)"),
     "q4_0": (0.5625, "Q4_0 KV (4-bit)"),
     "q4_1": (0.625, "Q4_1 KV (4-bit)"),
     "iq4_nl": (0.5625, "IQ4_NL KV (4-bit)"),
@@ -319,6 +322,8 @@ def _compute_ram_offload(
     total_layers: int | None,
     host_ram_gib: float,
     enable_ram_offload: bool,
+    is_moe: bool = False,
+    active_param_ratio: float = 1.0,
 ) -> dict[str, Any]:
     ram_budget_gib = round(host_ram_gib * 0.75, 2)
     min_required_vram = weights_gib + overhead_gib + kv_per_seq_gib
@@ -352,6 +357,62 @@ def _compute_ram_offload(
             }
 
         avail_for_weights = max(0.0, usable_vram_gib - overhead_gib - kv_per_seq_gib)
+        if is_moe:
+            dense_frac = min(0.40, max(0.12, active_param_ratio * 1.15))
+            dense_weights_gib = weights_gib * dense_frac
+            routed_expert_gib = max(0.1, weights_gib - dense_weights_gib)
+            if avail_for_weights >= dense_weights_gib:
+                deficit_gib = max(0.1, weights_gib - avail_for_weights)
+                offload_frac = min(1.0, deficit_gib / routed_expert_gib)
+                n_cpu_moe = max(1, min(total_layers, int(math.ceil(total_layers * offload_frac))))
+                offload_gib = round(routed_expert_gib * (n_cpu_moe / float(total_layers)), 2)
+                gpu_weights = max(0.0, weights_gib - offload_gib)
+                kv_fits_on_gpu = (usable_vram_gib - gpu_weights - overhead_gib) >= kv_per_seq_gib
+                fits = bool(offload_gib <= ram_budget_gib and kv_fits_on_gpu)
+                rec_flag: str | None = None
+                if fits:
+                    if n_cpu_moe >= total_layers or n_cpu_moe > 256:
+                        spare_for_cache_gib = avail_for_weights - dense_weights_gib - 0.5
+                        if spare_for_cache_gib >= 0.5:
+                            cache_mib = min(65536, max(256, (int(spare_for_cache_gib * 1024.0) // 256) * 256))
+                            rec_flag = f"--n-gpu-layers 999 --cpu-moe --moe-cache-mib {cache_mib}"
+                        else:
+                            rec_flag = "--n-gpu-layers 999 --cpu-moe"
+                    else:
+                        rec_flag = f"--n-gpu-layers 999 --n-cpu-moe {n_cpu_moe}"
+                if not kv_fits_on_gpu:
+                    reason = (
+                        f"KV cache ({kv_per_seq_gib} GiB) + workspace ({overhead_gib} GiB) alone exceed "
+                        f"{tier} usable VRAM ({usable_vram_gib} GiB); lower context length or KV precision."
+                    )
+                elif fits:
+                    if n_cpu_moe >= total_layers or n_cpu_moe > 256:
+                        reason = (
+                            f"Keeps attention and KV cache 100% on {tier} GPU while offloading all routed MoE "
+                            f"experts (~{offload_gib} GiB) to host RAM via {rec_flag}."
+                        )
+                    else:
+                        reason = (
+                            f"Keeps attention and KV cache 100% on {tier} GPU while offloading {n_cpu_moe}/{total_layers} "
+                            f"MoE expert layers (~{offload_gib} GiB) to host RAM via {rec_flag}."
+                        )
+                else:
+                    reason = (
+                        f"Requires ~{offload_gib} GiB host RAM for MoE expert offload ({n_cpu_moe}/{total_layers} layers), "
+                        f"exceeding 75% of host RAM ({ram_budget_gib} GiB of {host_ram_gib} GiB)."
+                    )
+                return {
+                    "supported": True,
+                    "mode": "moe_experts",
+                    "needed": True,
+                    "offload_gib": offload_gib,
+                    "recommended_gpu_layers": total_layers,
+                    "recommended_flag": rec_flag,
+                    "host_ram_gib": host_ram_gib,
+                    "fits_with_offload": fits,
+                    "reason": reason,
+                }
+
         gpu_frac = min(1.0, max(0.0, avail_for_weights / max(0.01, weights_gib)))
         rec_gpu_layers = max(0, min(total_layers - 1, int(math.floor(total_layers * gpu_frac))))
         gpu_weights = weights_gib * (rec_gpu_layers / float(total_layers))
@@ -577,7 +638,7 @@ def _estimate_token_speed(
         and offload_gib_val > 0.0
     )
 
-    if offload_active and offload_mode in ("weight_layers", "cpu_offload_gb", "expert_tier"):
+    if offload_active and offload_mode in ("weight_layers", "moe_experts", "cpu_offload_gb", "expert_tier"):
         cpu_weights_gib = min(weights_gib, offload_gib_val)
         gpu_weights_gib = max(0.0, weights_gib - cpu_weights_gib)
         gpu_active_gb = gpu_weights_gib * effective_ratio * gib_to_gb
@@ -667,6 +728,7 @@ def _unknown_result(
         "usable_vram_gib": usable_vram_gib,
         "weights_gib": weights_gib,
         "overhead_gib": None,
+        "speculative_overhead_gib": 0.0,
         "kv_pool_gib": None,
         "kv_dtype_label": "Unknown (verify model on HuggingFace)",
         "kv_per_session_gib": None,
@@ -712,6 +774,8 @@ def calculate_concurrency(
     detected_ram_gib: float | None = None,
     enable_ram_offload: bool = False,
     assume_high_mem: bool = True,
+    speculative_tokens: int = 0,
+    speculative_has_external_draft: bool = False,
 ) -> dict[str, Any]:
     """Compute exact safe concurrent full-context users, RAM offload plan, and experimental tok/s.
 
@@ -852,6 +916,16 @@ def calculate_concurrency(
             unknown_reason=reason,
         )
 
+    if speculative_tokens and int(speculative_tokens) > 0:
+        capped_k = min(int(speculative_tokens), 16)
+        spec_overhead_gib = round(
+            (1.8 + 0.20 * capped_k) if speculative_has_external_draft else (0.4 + 0.15 * capped_k),
+            2,
+        )
+        overhead_gib = round(overhead_gib + spec_overhead_gib, 2)
+    else:
+        spec_overhead_gib = 0.0
+
     bytes_per_elem, kv_label = _resolve_kv_bytes_and_label(
         engine=eng,
         model_id=clean_model_id,
@@ -878,6 +952,8 @@ def calculate_concurrency(
         total_layers=total_layers,
         host_ram_gib=host_ram_gib,
         enable_ram_offload=bool(enable_ram_offload),
+        is_moe=is_moe,
+        active_param_ratio=active_param_ratio,
     )
 
     # Apply RAM offload savings into VRAM budget when enabled, supported, and within 75% host RAM
@@ -891,7 +967,7 @@ def calculate_concurrency(
     resident_weights_gib = total_weights_gib
     extra_kv_pool_gib = 0.0
     if offload_applied:
-        if ram_offload["mode"] in ("weight_layers", "cpu_offload_gb", "expert_tier"):
+        if ram_offload["mode"] in ("weight_layers", "moe_experts", "cpu_offload_gb", "expert_tier"):
             resident_weights_gib = round(max(0.0, total_weights_gib - float(ram_offload["offload_gib"])), 2)
         elif ram_offload["mode"] == "kv_hicache":
             extra_kv_pool_gib = float(ram_offload["offload_gib"])
@@ -943,6 +1019,8 @@ def calculate_concurrency(
                 total_layers=total_layers,
                 host_ram_gib=g_ram,
                 enable_ram_offload=True,
+                is_moe=is_moe,
+                active_param_ratio=active_param_ratio,
             )
             if g_off["supported"] is True and g_off["fits_with_offload"] is True:
                 g_raw = 1
@@ -976,6 +1054,7 @@ def calculate_concurrency(
         "weights_gib": resident_weights_gib,
         "total_model_weights_gib": total_weights_gib,
         "overhead_gib": overhead_gib,
+        "speculative_overhead_gib": spec_overhead_gib,
         "kv_pool_gib": kv_pool_gib,
         "kv_dtype_label": kv_label,
         "kv_per_session_gib": kv_per_seq_gib,

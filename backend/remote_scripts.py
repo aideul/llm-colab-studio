@@ -19,34 +19,47 @@ from backend.launch_args import (
 SGLANG_QWEN4_PR_COMMIT = "0baf6b37b473d0fd4c5479d0a5be84acae118643"
 
 # Pinned ggml-org/llama.cpp release tag, verified git commit, and official SHA-256 digests.
-LLAMA_CPP_PINNED_TAG = "b13097"
-LLAMA_CPP_PINNED_COMMIT = "99cb213525c26d45af20d7706aa5ccd144365145"
+LLAMA_CPP_PINNED_TAG = "b13665"
+LLAMA_CPP_PINNED_COMMIT = "868803eb50d0c014f8c68a6ab94a877e90920416"
 LLAMA_CPP_PINNED_ASSETS: tuple[tuple[str, str, str], ...] = (
     (
-        "llama-b13097-bin-ubuntu-cuda-12.8-x64.tar.gz",
-        "https://github.com/ggml-org/llama.cpp/releases/download/b13097/llama-b13097-bin-ubuntu-cuda-12.8-x64.tar.gz",
-        "e97129205b0d17df985e43b00b810cb9b6fba7cad29c0e1d532112716a2ecef9",
+        "llama-b13665-bin-ubuntu-cuda-12.8-x64.tar.gz",
+        "https://github.com/ggml-org/llama.cpp/releases/download/b13665/llama-b13665-bin-ubuntu-cuda-12.8-x64.tar.gz",
+        "5f9818eed194044349fd0e690f27b42ad8a9f0b3a733b974d6a6cd821c6868f8",
     ),
     (
-        "cudart-llama-b13097-bin-ubuntu-cuda-12.8-x64.tar.gz",
-        "https://github.com/ggml-org/llama.cpp/releases/download/b13097/cudart-llama-b13097-bin-ubuntu-cuda-12.8-x64.tar.gz",
-        "5459b80a8a7c20f3ce7ed0255c8915c522c88674d0b920ae5455bb12d1f11905",
+        "cudart-llama-b13665-bin-ubuntu-cuda-12.8-x64.tar.gz",
+        "https://github.com/ggml-org/llama.cpp/releases/download/b13665/cudart-llama-b13665-bin-ubuntu-cuda-12.8-x64.tar.gz",
+        "dfbcf94559b6da452126784e9657755798267d4326c07ade1d9efe7121bbc901",
+    ),
+)
+LLAMA_CPP_PINNED_ASSETS_CUDA13: tuple[tuple[str, str, str], ...] = (
+    (
+        "llama-b13665-bin-ubuntu-cuda-13.5-x64.tar.gz",
+        "https://github.com/ggml-org/llama.cpp/releases/download/b13665/llama-b13665-bin-ubuntu-cuda-13.5-x64.tar.gz",
+        "7fc89e817ce71d809fbde54d94afe786e293014bbe40eb527ab352dc8d0cff57",
+    ),
+    (
+        "cudart-llama-b13665-bin-ubuntu-cuda-13.5-x64.tar.gz",
+        "https://github.com/ggml-org/llama.cpp/releases/download/b13665/cudart-llama-b13665-bin-ubuntu-cuda-13.5-x64.tar.gz",
+        "2c941b649a340ed88babd24230835c479d45935b8f98085f1c16805c1e93bddb",
     ),
 )
 
 # Pinned simplexai-labs/PolyStrata release tag, commit SHA, prebuilt CUDA 13.0 x64 tarball, and verified SHA-256 digest.
-POLYSTRATA_PINNED_TAG = "v0.2.20-poly.12"
-POLYSTRATA_PINNED_COMMIT = "461eeedf3863208539302fe731624cfc2dbfd16e"
+POLYSTRATA_PINNED_TAG = "v0.2.20-poly.17"
+POLYSTRATA_PINNED_COMMIT = "bac6c1c3e26990e20ba6a17304d3ef5e5d4be63e"
 POLYSTRATA_PINNED_ASSET: tuple[str, str, str] = (
-    "strata-poly-linux-x64-cuda13-7c16e2d38bef8f3b.tar.gz",
-    "https://github.com/simplexai-labs/PolyStrata/releases/download/v0.2.20-poly.12/strata-poly-linux-x64-cuda13-7c16e2d38bef8f3b.tar.gz",
-    "ab51d2677c1d518257a7ab624649d1370028f5e951fb27f3da0eebd3a3189e74",
+    "strata-poly-linux-x64-cuda13-09460b8a0ef23008.tar.gz",
+    "https://github.com/simplexai-labs/PolyStrata/releases/download/v0.2.20-poly.17/strata-poly-linux-x64-cuda13-09460b8a0ef23008.tar.gz",
+    "3aaaa182fbf10d58b6f9e47f4b82ad76d02dee357c56adf4057199bda328d0cc",
 )
 POLYSTRATA_SUPPORTED_ARCHS: tuple[str, ...] = (
     "qwen4exp",
     "glm5-next",
     "glm5next",
     "qwen35moe",
+    "qwen3next",
     "clover_moe",
     "gemma4",
     "deepseek4",
@@ -513,6 +526,91 @@ def _fetch_bounded_json(url, headers=None, timeout=12, max_bytes=1024 * 1024):
         return json.loads(raw.decode("utf-8", "replace"))
 """.strip()
 
+_REMOTE_HF_FAST_DOWNLOAD_HELPER = r"""
+def _configure_fast_hf_downloads(env, lf, py_exe=None):
+    import importlib.util as _ilu
+    target_py = py_exe if (py_exe and os.path.isfile(py_exe)) else None
+    def _has_mod(mod_name):
+        if target_py:
+            try:
+                chk = subprocess.run(
+                    [target_py, "-c", "import importlib.util, sys; sys.exit(0 if importlib.util.find_spec(" + repr(mod_name) + ") else 1)"],
+                    capture_output=True, text=True, timeout=15, shell=False,
+                )
+                return chk.returncode == 0
+            except Exception:
+                return False
+        return _ilu.find_spec(mod_name) is not None
+    missing = [m for m in ("hf_xet", "hf_transfer") if not _has_mod(m)]
+    if missing:
+        try:
+            if target_py:
+                cmd = (
+                    ["uv", "pip", "install", "--python", target_py, "-q", *missing]
+                    if shutil.which("uv")
+                    else [target_py, "-m", "pip", "install", "-q", *missing]
+                )
+            else:
+                cmd = (
+                    ["uv", "pip", "install", "--system", "-q", *missing]
+                    if shutil.which("uv")
+                    else [sys.executable, "-m", "pip", "install", "-q", *missing]
+                )
+            subprocess.run(cmd, stdout=lf, stderr=lf, env=env, timeout=90, shell=False, check=False)
+        except Exception as exc:
+            lf.write("[bootstrap] Note: optional HF download accelerator install skipped (" + str(exc) + ")\n")
+            lf.flush()
+    if _has_mod("hf_transfer"):
+        env["HF_HUB_ENABLE_HF_TRANSFER"] = "1"
+        if not target_py:
+            os.environ["HF_HUB_ENABLE_HF_TRANSFER"] = "1"
+        lf.write("[bootstrap] Enabled fast HuggingFace downloads (hf_transfer" + (", hf_xet" if _has_mod("hf_xet") else "") + ").\n")
+        lf.flush()
+    elif _has_mod("hf_xet"):
+        lf.write("[bootstrap] Enabled fast HuggingFace downloads (hf_xet).\n")
+        lf.flush()
+""".strip()
+
+_REMOTE_PHYSICAL_CPU_HELPER = r"""
+def _detect_physical_cpu_cores():
+    cgroup_cores = None
+    try:
+        if os.path.isfile("/sys/fs/cgroup/cpu.max"):
+            parts = open("/sys/fs/cgroup/cpu.max", "r", encoding="utf-8").read().strip().split()
+            if len(parts) == 2 and parts[0] != "max":
+                quota, period = int(parts[0]), int(parts[1])
+                if quota > 0 and period > 0:
+                    cgroup_cores = max(1, quota // period)
+        elif os.path.isfile("/sys/fs/cgroup/cpu/cpu.cfs_quota_us") and os.path.isfile("/sys/fs/cgroup/cpu/cpu.cfs_period_us"):
+            quota = int(open("/sys/fs/cgroup/cpu/cpu.cfs_quota_us", "r", encoding="utf-8").read().strip())
+            period = int(open("/sys/fs/cgroup/cpu/cpu.cfs_period_us", "r", encoding="utf-8").read().strip())
+            if quota > 0 and period > 0:
+                cgroup_cores = max(1, quota // period)
+    except Exception:
+        pass
+    phys_cores = None
+    try:
+        pairs = set()
+        phys_id = None
+        core_id = None
+        with open("/proc/cpuinfo", "r", encoding="utf-8", errors="replace") as cf:
+            for line in cf:
+                if line.startswith("physical id"):
+                    phys_id = line.split(":", 1)[1].strip()
+                elif line.startswith("core id"):
+                    core_id = line.split(":", 1)[1].strip()
+                    if phys_id is not None:
+                        pairs.add((phys_id, core_id))
+        if pairs:
+            phys_cores = len(pairs)
+    except Exception:
+        pass
+    if not phys_cores or phys_cores < 1:
+        phys_cores = max(1, (os.cpu_count() or 2) // 2)
+    eff = min(phys_cores, cgroup_cores) if cgroup_cores else phys_cores
+    return max(1, min(64, int(eff)))
+""".strip()
+
 _REMOTE_PREFLIGHT_RESTART = """
     _reap_zombies()
     if os.path.exists("/content/vllm.pid"):
@@ -975,7 +1073,11 @@ def main():
                 is_qwen4 = True
     except Exception:
         if not has_prebaked_quant:
-            has_prebaked_quant = "fp8" in cfg["model"].lower()
+            hint_l = (cfg["model"] + "/" + model_subpath).lower()
+            has_prebaked_quant = any(
+                tok in hint_l
+                for tok in ("fp8", "nvfp4", "mxfp4", "fp4", "awq", "gptq", "int4", "w4a16", "w8a8")
+            )
 
     venv_dir = "/opt/vllm-venv"
     venv_py = venv_dir + "/bin/python"
@@ -1077,6 +1179,7 @@ def main():
         return driver_ver, torch_ver, cc_ver
 
     vllm_py = venv_py if (vllm_bin == venv_vllm and os.path.exists(venv_py)) else (shutil.which("python3") or "python3")
+    _configure_fast_hf_downloads(env, lf, py_exe=vllm_py)
     driver_cuda, torch_cuda, gpu_cc = _detect_cuda_ptx_mismatch(vllm_py)
     ptx_mismatch_notes = []
 
@@ -1092,6 +1195,32 @@ def main():
         cmd.extend(["--kv-cache-dtype", "auto"])
     if not has_prebaked_quant and "--quantization" not in cmd and "--dtype" not in cmd:
         cmd.extend(["--quantization", "fp8"])
+    # Fold validated dot-notation speculative flags into --speculative-config JSON argv (shell=False).
+    spec_dict = {}
+    folded_cmd = []
+    idx = 0
+    while idx < len(cmd):
+        tok = cmd[idx]
+        if tok == "--speculative-config.method" and idx + 1 < len(cmd):
+            spec_dict["method"] = str(cmd[idx + 1])
+            idx += 2
+            continue
+        if tok == "--speculative-config.num_speculative_tokens" and idx + 1 < len(cmd):
+            try:
+                spec_dict["num_speculative_tokens"] = int(cmd[idx + 1])
+            except ValueError:
+                pass
+            idx += 2
+            continue
+        if tok == "--speculative-config.model" and idx + 1 < len(cmd):
+            spec_dict["model"] = str(cmd[idx + 1])
+            idx += 2
+            continue
+        folded_cmd.append(tok)
+        idx += 1
+    if spec_dict:
+        folded_cmd.extend(["--speculative-config", json.dumps(spec_dict)])
+    cmd = folded_cmd
     if driver_cuda and torch_cuda and driver_cuda < torch_cuda and gpu_cc and gpu_cc != (8, 0):
         cc_label = "sm_" + str(gpu_cc[0]) + str(gpu_cc[1])
         drv_label = str(driver_cuda[0]) + "." + str(driver_cuda[1])
@@ -1125,7 +1254,7 @@ if __name__ == "__main__":
         _clear_own_pidfiles()
         raise SystemExit(1)
 """.strip()
-    return body.replace("__HELPERS__", _REMOTE_SAFE_JSON_FETCH_HELPER + "\n\n" + _REMOTE_HF_SAFETENSORS_SUBPATH_HELPER)
+    return body.replace("__HELPERS__", "\n\n".join((_REMOTE_SAFE_JSON_FETCH_HELPER, _REMOTE_HF_FAST_DOWNLOAD_HELPER, _REMOTE_HF_SAFETENSORS_SUBPATH_HELPER)))
 
 
 def build_remote_sglang_launch_code(
@@ -1304,6 +1433,7 @@ def main():
     if not env.get("CUDA_HOME") and os.path.isdir("/usr/local/cuda"):
         env["CUDA_HOME"] = "/usr/local/cuda"
 
+    _configure_fast_hf_downloads(env, lf, py_exe=venv_py)
     local_variant_dir = _resolve_and_download_safetensors_subpath(cfg, hf_tok, lf, env=env)
     safe_cmd = list(cfg["cmd_argv"])
     if safe_cmd and safe_cmd[0] == "python3":
@@ -1382,7 +1512,7 @@ if __name__ == "__main__":
         _clear_own_pidfiles()
         raise SystemExit(1)
 """.strip()
-    return body.replace("__HELPERS__", _REMOTE_SAFE_JSON_FETCH_HELPER + "\n\n" + _REMOTE_HF_SAFETENSORS_SUBPATH_HELPER)
+    return body.replace("__HELPERS__", "\n\n".join((_REMOTE_SAFE_JSON_FETCH_HELPER, _REMOTE_HF_FAST_DOWNLOAD_HELPER, _REMOTE_HF_SAFETENSORS_SUBPATH_HELPER)))
 
 def _build_detached_launcher_code(
     *,
@@ -1538,7 +1668,20 @@ def main():
         lf.flush()
         installed_prebuilt = False
         try:
-            chosen_items = list(cfg["llama_assets"])
+            driver_ver = None
+            try:
+                smi = subprocess.run(["nvidia-smi"], capture_output=True, text=True, timeout=8, shell=False)
+                m = re.search(r"CUDA Version:\s*(\d+)\.(\d+)", smi.stdout or "")
+                if m:
+                    driver_ver = (int(m.group(1)), int(m.group(2)))
+            except Exception:
+                pass
+            if driver_ver and driver_ver >= (13, 5) and cfg.get("llama_assets_cuda13"):
+                chosen_items = list(cfg["llama_assets_cuda13"])
+                lf.write("[bootstrap] Detected CUDA driver " + str(driver_ver[0]) + "." + str(driver_ver[1]) + "; selecting llama.cpp CUDA 13.5 prebuilt.\n")
+                lf.flush()
+            else:
+                chosen_items = list(cfg["llama_assets"])
             if chosen_items:
                 shutil.rmtree("/content/llama-bin", ignore_errors=True)
                 os.makedirs("/content/llama-bin", exist_ok=True)
@@ -1612,6 +1755,7 @@ def main():
         )
         subprocess.check_call(installer, stdout=lf, stderr=lf, shell=False)
 
+    _configure_fast_hf_downloads(env, lf)
     _resolved_gguf_file, local_gguf_path = _resolve_and_download_gguf(cfg, hf_tok, lf)
     lf.write("[bootstrap] GGUF ready at " + local_gguf_path + "\n")
     lf.flush()
@@ -1641,6 +1785,22 @@ def main():
             except Exception:
                 pass
 
+    if "--threads" not in safe_cmd and "-t" not in safe_cmd:
+        cpu_offload_active = any(f in safe_cmd for f in ("--cpu-moe", "--n-cpu-moe", "-ncmoe"))
+        if not cpu_offload_active:
+            for idx_tok, tok_val in enumerate(safe_cmd[:-1]):
+                if tok_val in ("--n-gpu-layers", "-ngl"):
+                    try:
+                        if int(safe_cmd[idx_tok + 1]) < 999:
+                            cpu_offload_active = True
+                    except ValueError:
+                        pass
+        if cpu_offload_active:
+            phys_cores = _detect_physical_cpu_cores()
+            safe_cmd.extend(["--threads", str(phys_cores)])
+            lf.write("[bootstrap] Auto-pinned llama-server --threads " + str(phys_cores) + " (physical CPU cores for offload).\n")
+            lf.flush()
+
     lf.write("[bootstrap] Launching llama-server alias=" + cfg["served_name"] + " parallel=" + str(cfg["max_num_seqs"]) + ": " + " ".join(safe_cmd) + "\n")
     lf.flush()
     os.execvpe(safe_cmd[0], safe_cmd, env)
@@ -1655,7 +1815,7 @@ if __name__ == "__main__":
         _clear_own_pidfiles()
         raise SystemExit(1)
 """.strip()
-    helpers = "\n\n".join((_REMOTE_SAFE_ARCHIVE_HELPER, _REMOTE_GIT_CHECKOUT_HELPER, _REMOTE_HF_GGUF_DOWNLOAD_HELPER))
+    helpers = "\n\n".join((_REMOTE_SAFE_ARCHIVE_HELPER, _REMOTE_GIT_CHECKOUT_HELPER, _REMOTE_HF_FAST_DOWNLOAD_HELPER, _REMOTE_PHYSICAL_CPU_HELPER, _REMOTE_HF_GGUF_DOWNLOAD_HELPER))
     return body.replace("__HELPERS__", helpers)
 
 
@@ -1923,6 +2083,7 @@ def main():
         )
         subprocess.check_call(installer, stdout=lf, stderr=lf, shell=False)
 
+    _configure_fast_hf_downloads(env, lf)
     _resolved_gguf_file, local_gguf_path = _resolve_and_download_gguf(cfg, hf_tok, lf)
     lf.write("[bootstrap] GGUF ready at " + local_gguf_path + "\n")
     lf.flush()
@@ -1975,6 +2136,12 @@ def main():
             continue
         extra_engine_args.append(tok)
         i += 1
+
+    if "--threads" not in extra_engine_args and ("--ram-experts-mib" in extra_engine_args or "--no-gpu-experts" in extra_engine_args):
+        phys_cores = _detect_physical_cpu_cores()
+        extra_engine_args.extend(["--threads", str(phys_cores)])
+        lf.write("[bootstrap] Auto-pinned PolyStrata --threads " + str(phys_cores) + " (physical CPU cores for expert offload).\n")
+        lf.flush()
 
     lib_dirs = _collect_poly_lib_dirs(env, strata_bin, bin_root)
     env["LD_LIBRARY_PATH"] = ":".join(lib_dirs)
@@ -2058,7 +2225,7 @@ if __name__ == "__main__":
         _clear_own_pidfiles()
         raise SystemExit(1)
 """.strip()
-    helpers = "\n\n".join((_REMOTE_SAFE_ARCHIVE_HELPER, _REMOTE_GIT_CHECKOUT_HELPER, _REMOTE_HF_GGUF_DOWNLOAD_HELPER))
+    helpers = "\n\n".join((_REMOTE_SAFE_ARCHIVE_HELPER, _REMOTE_GIT_CHECKOUT_HELPER, _REMOTE_HF_FAST_DOWNLOAD_HELPER, _REMOTE_PHYSICAL_CPU_HELPER, _REMOTE_HF_GGUF_DOWNLOAD_HELPER))
     return body.replace("__HELPERS__", helpers)
 
 
@@ -2120,6 +2287,7 @@ def build_remote_llama_launch_code(
             "llama_tag": LLAMA_CPP_PINNED_TAG,
             "llama_commit": LLAMA_CPP_PINNED_COMMIT,
             "llama_assets": [list(item) for item in LLAMA_CPP_PINNED_ASSETS],
+            "llama_assets_cuda13": [list(item) for item in LLAMA_CPP_PINNED_ASSETS_CUDA13],
             "gguf_lora_re": _LORA_REGEX_STR,
             "gguf_legacy_re": _LEGACY_REGEX_STR,
             "gguf_shard_re": _SHARD_REGEX_STR,

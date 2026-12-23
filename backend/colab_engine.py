@@ -736,6 +736,49 @@ class ColabEngineController:
                 "experimental": True,
             }
 
+    @staticmethod
+    def _extract_speculative_hints(engine: str, parsed_extra: dict[str, Any]) -> tuple[int, bool]:
+        if engine == "vllm":
+            if parsed_extra.get("--speculative-config.method"):
+                k = int(parsed_extra.get("--speculative-config.num_speculative_tokens") or 3)
+                ext = bool(parsed_extra.get("--speculative-config.model"))
+                return k, ext
+            return 0, False
+        if engine == "sglang":
+            if parsed_extra.get("--speculative-algorithm"):
+                k = int(
+                    parsed_extra.get("--speculative-num-draft-tokens")
+                    or parsed_extra.get("--speculative-num-steps")
+                    or 4
+                )
+                ext = bool(parsed_extra.get("--speculative-draft-model-path"))
+                return k, ext
+            return 0, False
+        if engine == "llama_cpp":
+            spec_type = parsed_extra.get("--spec-type")
+            if spec_type and spec_type != "none":
+                k = int(parsed_extra.get("--spec-draft-n-max") or 4)
+                ext = bool(parsed_extra.get("--spec-draft-hf"))
+                return k, ext
+            return 0, False
+        return 0, False
+
+    @staticmethod
+    def _extract_full_concurrency_hints(cfg: dict[str, Any]) -> tuple[float, str | None, int, bool]:
+        gpu_mem_util, kv_dtype = ColabEngineController._extract_concurrency_hints(cfg)
+        eng = str(cfg.get("engine") or "vllm")
+        try:
+            eng = normalize_engine(eng)
+        except ValueError:
+            eng = "vllm"
+        raw_extra = str(cfg.get(_extra_args_key_for_engine(eng)) or "")
+        try:
+            parsed = extract_extra_arg_values(eng, raw_extra)
+        except ValueError:
+            parsed = {}
+        spec_tokens, spec_ext = ColabEngineController._extract_speculative_hints(eng, parsed)
+        return gpu_mem_util, kv_dtype, spec_tokens, spec_ext
+
     def _compute_concurrency_for_cfg(self, cfg: dict[str, Any]) -> dict[str, Any]:
         with self.lock:
             remote = self.state.get("remote") or {}
@@ -746,7 +789,7 @@ class ColabEngineController:
             vram_mib = gpu.get("mem_total_mib")
             ram_gib = vm.get("ram_total_gib")
 
-        gpu_mem_util, kv_cache_dtype = self._extract_concurrency_hints(cfg)
+        gpu_mem_util, kv_cache_dtype, spec_tokens, spec_ext = self._extract_full_concurrency_hints(cfg)
         target_gpu = active_hw or (cfg["gpu_chain"][0] if cfg.get("gpu_chain") else None)
         return calculate_concurrency(
             model_id=cfg["model"],
@@ -763,6 +806,8 @@ class ColabEngineController:
             detected_ram_gib=ram_gib,
             enable_ram_offload=bool(cfg.get("enable_ram_offload", False)),
             assume_high_mem=self.should_assume_high_mem(target_gpu, cfg),
+            speculative_tokens=spec_tokens,
+            speculative_has_external_draft=spec_ext,
         )
 
     def _recompute_concurrency(self) -> dict[str, Any]:

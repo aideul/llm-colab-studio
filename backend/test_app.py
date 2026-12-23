@@ -87,24 +87,33 @@ from backend.concurrency import calculate_concurrency  # noqa: E402
 from backend.db import User, async_session_maker  # noqa: E402
 from backend.hf_inspector import (  # noqa: E402
     _collect_gguf_quants,
+    _extract_gguf_quant,
     clear_hf_inspect_cache,
     inspect_hf_model,
     sanitize_model_meta,
+    select_gguf_quant_for_vram,
 )
 from backend.launch_args import (  # noqa: E402
     build_canonical_launch_argv,
     build_canonical_launch_command,
     llama_total_ctx_size,
+    merge_extra_args,
     parse_and_validate_full_command,
+    validate_extra_args,
 )
 from backend.remote_scripts import (  # noqa: E402
     LLAMA_CPP_PINNED_ASSETS,
+    LLAMA_CPP_PINNED_ASSETS_CUDA13,
     LLAMA_CPP_PINNED_COMMIT,
     LLAMA_CPP_PINNED_TAG,
     POLYSTRATA_PINNED_ASSET,
     POLYSTRATA_PINNED_COMMIT,
     POLYSTRATA_PINNED_TAG,
+    POLYSTRATA_SUPPORTED_ARCHS,
+    build_remote_llama_launch_code,
     build_remote_polystrata_launch_code,
+    build_remote_sglang_launch_code,
+    build_remote_vllm_launch_code,
 )
 
 
@@ -2243,7 +2252,9 @@ class MultiEngineLaunchSecurityAndInspectTests(unittest.TestCase):
                 self.assertAlmostEqual(q4["size_gib"], 16.5, places=1)
                 self.assertEqual(q4["primary_file"], "Example-27B-Q4_K_M-00001-of-00002.gguf")
                 self.assertTrue(g_body["concurrency"]["known"])
-                self.assertAlmostEqual(g_body["concurrency"]["weights_gib"], 16.5, places=1)
+                # VRAM-aware auto-selection picks Q6_K (22.0 GiB) on 80 GiB A100; explicit Q6_K stays 22.0 GiB
+                self.assertAlmostEqual(g_body["concurrency"]["weights_gib"], 22.0, places=1)
+                self.assertEqual(insp["selected_gguf_quant"], "Q6_K")
                 self.assertAlmostEqual(r_gguf_q6.json()["concurrency"]["weights_gib"], 22.0, places=1)
 
                 # 4. Safetensors repos: FP8, AWQ (4-bit), BF16 (16-bit)
@@ -5849,6 +5860,313 @@ class RemoteScriptGuardsAndHfInspectorTests(unittest.TestCase):
                     )
                 MultiEngineLaunchSecurityAndInspectTests._reset_controller_defaults(ctrl)
                 client.post("/api/config", json=ctrl.get_config_snapshot())
+
+
+class InferenceOptimizationsTests(unittest.TestCase):
+    def test_new_allowlist_flags_and_strict_rejections(self):
+        # vLLM FP4 & dot-notation speculative flags (no shell quotes or braces)
+        vllm_argv = validate_extra_args(
+            "vllm",
+            "--quantization modelopt_fp4 --speculative-config.method eagle3 "
+            "--speculative-config.num_speculative_tokens 4 "
+            "--speculative-config.model RedHatAI/Llama-3.1-8B-Instruct-speculator.eagle3",
+        )
+        self.assertIn("modelopt_fp4", vllm_argv)
+        self.assertIn("--speculative-config.method", vllm_argv)
+        self.assertIn("eagle3", vllm_argv)
+
+        self.assertIn("mxfp4", validate_extra_args("vllm", "--quantization mxfp4"))
+        self.assertIn("compressed-tensors", validate_extra_args("vllm", "--quantization compressed-tensors"))
+        self.assertIn("fp4", validate_extra_args("vllm", "--quantization fp4"))
+
+        # Reject shell JSON syntax, missing parent method, draft model on ngram/suffix, bad draft repo
+        with self.assertRaises(ValueError):
+            validate_extra_args("vllm", "--speculative-config '{method:mtp}'")
+        with self.assertRaises(ValueError):
+            validate_extra_args("vllm", "--speculative-config.num_speculative_tokens 3")
+        with self.assertRaises(ValueError):
+            validate_extra_args(
+                "vllm",
+                "--speculative-config.method ngram --speculative-config.model org/draft",
+            )
+        with self.assertRaises(ValueError):
+            validate_extra_args(
+                "vllm",
+                "--speculative-config.method eagle3 --speculative-config.model ../etc/passwd",
+            )
+
+        # SGLang FP4 & speculative flags
+        sg_argv = validate_extra_args(
+            "sglang",
+            "--quantization mxfp4 --speculative-algorithm EAGLE3 --speculative-num-steps 3 "
+            "--speculative-eagle-topk 1 --speculative-num-draft-tokens 4 "
+            "--speculative-draft-model-path org/eagle3-draft",
+        )
+        self.assertIn("mxfp4", sg_argv)
+        self.assertIn("EAGLE3", sg_argv)
+        with self.assertRaises(ValueError):
+            validate_extra_args("sglang", "--speculative-num-steps 3")
+        with self.assertRaises(ValueError):
+            validate_extra_args(
+                "sglang",
+                "--speculative-algorithm NGRAM --speculative-draft-model-path org/draft",
+            )
+
+        # llama.cpp mainline b13665 KV types, -ncmoe alias, --moe-cache-fit, speculative flags
+        ll_argv = validate_extra_args(
+            "llama_cpp",
+            "-ctk f8_e4m3 -ctv q5_1 -ncmoe 16 --moe-cache-fit "
+            "--spec-type draft-mtp --spec-draft-n-min 1 --spec-draft-n-max 4",
+        )
+        self.assertIn("--n-cpu-moe", ll_argv)
+        self.assertIn("f8_e4m3", ll_argv)
+        self.assertIn("q5_1", ll_argv)
+        self.assertIn("--moe-cache-fit", ll_argv)
+        self.assertIn("draft-mtp", ll_argv)
+        for bad_ll in (
+            "--cache-type-k tbq3",
+            "--spec-draft-n-min 6 --spec-draft-n-max 2",
+            "--cpu-moe --n-cpu-moe 12",
+        ):
+            with self.assertRaises(ValueError):
+                validate_extra_args("llama_cpp", bad_ll)
+
+        # merge_extra_args resolves --cpu-moe vs --n-cpu-moe mutual exclusivity
+        self.assertEqual(
+            merge_extra_args("llama_cpp", "--jinja --n-cpu-moe 18", "--n-gpu-layers 999 --cpu-moe"),
+            "--jinja --n-gpu-layers 999 --cpu-moe",
+        )
+        self.assertEqual(
+            merge_extra_args("llama_cpp", "--jinja --cpu-moe", "--n-gpu-layers 999 --n-cpu-moe 12"),
+            "--jinja --n-gpu-layers 999 --n-cpu-moe 12",
+        )
+
+        # PolyStrata v0.2.20-poly.17 flags & rejection of k8v4
+        poly_argv = validate_extra_args(
+            "polystrata",
+            "--kv nvfp4 --vram-pool --cold-expert-prefetch --dmtp-weights nvfp4 --draft-head-q4",
+        )
+        self.assertIn("--vram-pool", poly_argv)
+        self.assertIn("--cold-expert-prefetch", poly_argv)
+        self.assertIn("--dmtp-weights", poly_argv)
+        self.assertIn("--draft-head-q4", poly_argv)
+        with self.assertRaises(ValueError):
+            validate_extra_args("polystrata", "--kv k8v4")
+
+    def test_llama_moe_offload_and_speculative_vram_accounting(self):
+        moe_meta = {
+            "verified": True,
+            "exists": True,
+            "model_id": "unsloth/Qwen4-35B-A3B-GGUF",
+            "format": "gguf",
+            "recommended_engine": "llama_cpp",
+            "weights_gib": 24.0,
+            "gguf_quants": [
+                {
+                    "quant": "Q4_K_M",
+                    "filename": "Qwen4-35B-A3B-Q4_K_M.gguf",
+                    "primary_file": "Qwen4-35B-A3B-Q4_K_M.gguf",
+                    "shard_count": 1,
+                    "size_gib": 24.0,
+                    "bits_per_weight": 4.85,
+                }
+            ],
+            "selected_gguf_quant": "Q4_K_M",
+            "arch_known": True,
+            "kv_params": {
+                "num_hidden_layers": 40,
+                "full_attention_layers": 10,
+                "linear_attention_layers": 30,
+                "num_key_value_heads": 2,
+                "head_dim": 256,
+                "fp8_kv_calibrated": False,
+                "linear_state_gib_per_seq": 0.09,
+                "is_moe": True,
+                "active_param_ratio": 0.0894,
+            },
+        }
+        # Partial MoE offload on L4 (22.5 GiB) -> --n-gpu-layers 999 --n-cpu-moe <N>
+        moe_l4 = calculate_concurrency(
+            model_id="unsloth/Qwen4-35B-A3B-GGUF",
+            max_model_len=32768,
+            gpu_name_or_tier="L4",
+            engine="llama_cpp",
+            model_meta=moe_meta,
+            gguf_quant="Q4_K_M",
+            kv_cache_dtype="f8_e4m3",
+            detected_ram_gib=53.0,
+            enable_ram_offload=True,
+        )
+        self.assertEqual(moe_l4["ram_offload"]["mode"], "moe_experts")
+        self.assertTrue(moe_l4["ram_offload"]["fits_with_offload"])
+        self.assertIn("--n-gpu-layers 999 --n-cpu-moe ", moe_l4["ram_offload"]["recommended_flag"] or "")
+        self.assertEqual(moe_l4["kv_dtype_label"], "FP8 E4M3 KV (8-bit)")
+        self.assertEqual(moe_l4["token_speed_estimate"]["bottleneck"], "ram_offload_pcie")
+
+        # Partial MoE offload on T4 (15 GiB) -> --n-gpu-layers 999 --n-cpu-moe <N>
+        moe_t4 = calculate_concurrency(
+            model_id="unsloth/Qwen4-35B-A3B-GGUF",
+            max_model_len=32768,
+            gpu_name_or_tier="T4",
+            engine="llama_cpp",
+            model_meta=moe_meta,
+            gguf_quant="Q4_K_M",
+            kv_cache_dtype="q5_0",
+            detected_ram_gib=51.0,
+            enable_ram_offload=True,
+        )
+        self.assertEqual(moe_t4["ram_offload"]["mode"], "moe_experts")
+        self.assertTrue(moe_t4["ram_offload"]["fits_with_offload"])
+        self.assertIn("--n-gpu-layers 999 --n-cpu-moe ", moe_t4["ram_offload"]["recommended_flag"] or "")
+        self.assertEqual(moe_t4["kv_dtype_label"], "Q5_0 KV (5-bit)")
+
+        # Full MoE expert offload on T4 (15 GiB) with 50 GiB MoE at 256K ctx -> --n-gpu-layers 999 --cpu-moe
+        big_moe_meta = {
+            **moe_meta,
+            "weights_gib": 50.0,
+            "gguf_quants": [{**moe_meta["gguf_quants"][0], "size_gib": 50.0}],
+        }
+        big_moe_t4 = calculate_concurrency(
+            model_id="unsloth/Qwen4-35B-A3B-GGUF",
+            max_model_len=262144,
+            gpu_name_or_tier="T4",
+            engine="llama_cpp",
+            model_meta=big_moe_meta,
+            gguf_quant="Q4_K_M",
+            kv_cache_dtype="q8_0",
+            detected_ram_gib=83.5,
+            enable_ram_offload=True,
+        )
+        self.assertEqual(big_moe_t4["ram_offload"]["mode"], "moe_experts")
+        self.assertTrue(big_moe_t4["ram_offload"]["fits_with_offload"])
+        self.assertIn("--cpu-moe", big_moe_t4["ram_offload"]["recommended_flag"] or "")
+
+        # Speculative decoding overhead reflected in overhead_gib
+        base = calculate_concurrency(model_id=DEFAULT_MODEL, max_model_len=65536, gpu_name_or_tier="G4", engine="vllm")
+        mtp = calculate_concurrency(
+            model_id=DEFAULT_MODEL,
+            max_model_len=65536,
+            gpu_name_or_tier="G4",
+            engine="vllm",
+            speculative_tokens=3,
+            speculative_has_external_draft=False,
+        )
+        ext = calculate_concurrency(
+            model_id=DEFAULT_MODEL,
+            max_model_len=65536,
+            gpu_name_or_tier="G4",
+            engine="vllm",
+            speculative_tokens=4,
+            speculative_has_external_draft=True,
+        )
+        self.assertEqual(base["speculative_overhead_gib"], 0.0)
+        self.assertGreater(mtp["speculative_overhead_gib"], 0.0)
+        self.assertGreater(ext["speculative_overhead_gib"], mtp["speculative_overhead_gib"])
+        self.assertGreater(mtp["overhead_gib"], base["overhead_gib"])
+        self.assertGreater(ext["overhead_gib"], mtp["overhead_gib"])
+
+    def test_vram_aware_gguf_selection_and_non_default_quant_tags(self):
+        self.assertEqual(_extract_gguf_quant("Model-IQ1_BN.gguf")[0], "IQ1_BN")
+        self.assertEqual(_extract_gguf_quant("Model-PTQ1_0.gguf")[0], "PTQ1_0")
+        self.assertEqual(_extract_gguf_quant("Model-PQ2_0.gguf")[0], "PQ2_0")
+        self.assertEqual(_extract_gguf_quant("Model-NARIQ.gguf")[0], "NARIQ")
+        self.assertEqual(_extract_gguf_quant("Model-Q4_0_4_8.gguf")[0], "Q4_0_4_8")
+
+        quants = [
+            {"quant": "PTQ1_0", "filename": "m-PTQ1_0.gguf", "size_gib": 4.0, "bits_per_weight": 1.6},
+            {"quant": "Q3_K_M", "filename": "m-Q3_K_M.gguf", "size_gib": 9.5, "bits_per_weight": 3.44},
+            {"quant": "Q4_K_M", "filename": "m-Q4_K_M.gguf", "size_gib": 14.0, "bits_per_weight": 4.85},
+            {"quant": "Q6_K", "filename": "m-Q6_K.gguf", "size_gib": 19.0, "bits_per_weight": 6.56},
+            {"quant": "Q8_0", "filename": "m-Q8_0.gguf", "size_gib": 25.0, "bits_per_weight": 8.5},
+        ]
+        self.assertEqual(select_gguf_quant_for_vram(quants, 95.6)["quant"], "Q8_0")
+        self.assertEqual(select_gguf_quant_for_vram(quants, 22.5)["quant"], "Q4_K_M")
+        self.assertEqual(select_gguf_quant_for_vram(quants, 15.0)["quant"], "Q3_K_M")
+        # Oversized on tiny budget falls back to default Q4_K_M instead of extreme 1-bit PTQ1_0
+        oversized = [q for q in quants if q["quant"] in ("Q4_K_M", "Q8_0")]
+        self.assertEqual(select_gguf_quant_for_vram(oversized, 10.0)["quant"], "Q4_K_M")
+
+    def test_remote_bootstrappers_fast_downloads_threads_pins_and_vllm_spec_fold(self):
+        self.assertEqual(LLAMA_CPP_PINNED_TAG, "b13665")
+        self.assertEqual(len(LLAMA_CPP_PINNED_COMMIT), 40)
+        self.assertEqual(len(LLAMA_CPP_PINNED_ASSETS_CUDA13), 2)
+        self.assertEqual(POLYSTRATA_PINNED_TAG, "v0.2.20-poly.17")
+        self.assertEqual(len(POLYSTRATA_PINNED_COMMIT), 40)
+        self.assertIn("qwen3next", POLYSTRATA_SUPPORTED_ARCHS)
+        self.assertIn("v0.2.20-poly.17", POLYSTRATA_PINNED_ASSET[1])
+
+        vllm_code = build_remote_vllm_launch_code(
+            model="nvidia/Qwen3-32B-NVFP4",
+            served_name="qwen3-nvfp4",
+            max_num_seqs=2,
+            cfg={
+                "max_model_len": 32768,
+                "extra_vllm_args": "--speculative-config.method mtp --speculative-config.num_speculative_tokens 3",
+            },
+        )
+        self.assertIn("_configure_fast_hf_downloads", vllm_code)
+        self.assertIn("HF_HUB_ENABLE_HF_TRANSFER", vllm_code)
+        self.assertIn('"nvfp4", "mxfp4", "fp4"', vllm_code)
+        self.assertIn('"--speculative-config", json.dumps(spec_dict)', vllm_code)
+
+        sglang_code = build_remote_sglang_launch_code(
+            model="Qwen/Qwen3-32B-FP8",
+            served_name="qwen3-sg",
+            max_num_seqs=2,
+            cfg={"max_model_len": 32768, "extra_sglang_args": ""},
+        )
+        self.assertIn("_configure_fast_hf_downloads", sglang_code)
+
+        llama_code = build_remote_llama_launch_code(
+            model="unsloth/Qwen4-35B-A3B-GGUF",
+            served_name="qwen4-ll",
+            max_num_seqs=1,
+            cfg={"max_model_len": 32768, "extra_llama_args": "--cpu-moe"},
+        )
+        self.assertIn("_configure_fast_hf_downloads", llama_code)
+        self.assertIn("_detect_physical_cpu_cores", llama_code)
+        self.assertIn("llama_assets_cuda13", llama_code)
+        self.assertIn('driver_ver >= (13, 5)', llama_code)
+
+        poly_code = build_remote_polystrata_launch_code(
+            model="unsloth/Qwen3.6-35B-A3B-GGUF",
+            served_name="qwen36-poly",
+            max_num_seqs=1,
+            cfg={"max_model_len": 32768, "extra_polystrata_args": "--ram-experts-mib 8192 --vram-pool"},
+        )
+        self.assertIn("_configure_fast_hf_downloads", poly_code)
+        self.assertIn("_detect_physical_cpu_cores", poly_code)
+        self.assertIn(POLYSTRATA_PINNED_TAG, poly_code)
+        self.assertIn(POLYSTRATA_PINNED_ASSET[2], poly_code)
+
+    def test_concurrency_preview_api_includes_speculative_overhead(self):
+        with _browser_client() as client:
+            MultiEngineLaunchSecurityAndInspectTests._login_admin(client)
+            r_base = client.post(
+                "/api/concurrency/preview",
+                json={
+                    "engine": "vllm",
+                    "model": DEFAULT_MODEL,
+                    "max_model_len": 65536,
+                    "gpu_tier": "G4",
+                    "extra_args": "--gpu-memory-utilization 0.90",
+                },
+            )
+            r_spec = client.post(
+                "/api/concurrency/preview",
+                json={
+                    "engine": "vllm",
+                    "model": DEFAULT_MODEL,
+                    "max_model_len": 65536,
+                    "gpu_tier": "G4",
+                    "extra_args": "--gpu-memory-utilization 0.90 --speculative-config.method mtp --speculative-config.num_speculative_tokens 3",
+                },
+            )
+            self.assertEqual(r_base.status_code, 200)
+            self.assertEqual(r_spec.status_code, 200)
+            self.assertEqual(r_base.json()["speculative_overhead_gib"], 0.0)
+            self.assertGreater(r_spec.json()["speculative_overhead_gib"], 0.0)
+            self.assertGreater(r_spec.json()["overhead_gib"], r_base.json()["overhead_gib"])
 
 
 if __name__ == "__main__":

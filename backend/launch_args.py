@@ -152,7 +152,18 @@ VLLM_FLAG_SPECS: tuple[FlagSpec, ...] = (
     FlagSpec(
         "--quantization",
         "enum",
-        choices=("fp8", "awq", "gptq", "awq_marlin", "gptq_marlin", "bitsandbytes"),
+        choices=(
+            "fp8",
+            "modelopt_fp4",
+            "mxfp4",
+            "compressed-tensors",
+            "fp4",
+            "awq",
+            "gptq",
+            "awq_marlin",
+            "gptq_marlin",
+            "bitsandbytes",
+        ),
         description="Weight quantization method.",
     ),
     FlagSpec(
@@ -206,6 +217,24 @@ VLLM_FLAG_SPECS: tuple[FlagSpec, ...] = (
         "--disable-flashinfer-autotune",
         "bool",
         description="Skip FlashInfer kernel autotune at startup.",
+    ),
+    FlagSpec(
+        "--speculative-config.method",
+        "enum",
+        choices=("mtp", "eagle3", "dflash", "draft_model", "ngram", "suffix"),
+        description="Speculative decoding method (mtp, eagle3, dflash, draft_model, ngram, suffix).",
+    ),
+    FlagSpec(
+        "--speculative-config.num_speculative_tokens",
+        "int",
+        min_value=1,
+        max_value=16,
+        description="Number of speculative tokens drafted per step (1 to 16).",
+    ),
+    FlagSpec(
+        "--speculative-config.model",
+        "model",
+        description="HuggingFace org/repo draft or speculator model (for eagle3, dflash, draft_model).",
     ),
     FlagSpec(
         "--tensor-parallel-size",
@@ -278,7 +307,19 @@ SGLANG_FLAG_SPECS: tuple[FlagSpec, ...] = (
     FlagSpec(
         "--quantization",
         "enum",
-        choices=("fp8", "awq", "gptq", "awq_marlin", "gptq_marlin", "bitsandbytes", "w8a8_fp8", "w8a8_int8"),
+        choices=(
+            "fp8",
+            "modelopt_fp4",
+            "mxfp4",
+            "compressed-tensors",
+            "awq",
+            "gptq",
+            "awq_marlin",
+            "gptq_marlin",
+            "bitsandbytes",
+            "w8a8_fp8",
+            "w8a8_int8",
+        ),
         description="Weight quantization method.",
     ),
     FlagSpec(
@@ -384,6 +425,38 @@ SGLANG_FLAG_SPECS: tuple[FlagSpec, ...] = (
         max_value=256,
         description="Host RAM size reserved for HiCache KV offload in GiB (1 to 256).",
     ),
+    FlagSpec(
+        "--speculative-algorithm",
+        "enum",
+        choices=("EAGLE", "EAGLE3", "NEXTN", "DFLASH", "STANDALONE", "NGRAM"),
+        description="SGLang speculative decoding algorithm.",
+    ),
+    FlagSpec(
+        "--speculative-draft-model-path",
+        "model",
+        description="HuggingFace org/repo draft model for EAGLE/EAGLE3/DFLASH/STANDALONE.",
+    ),
+    FlagSpec(
+        "--speculative-num-steps",
+        "int",
+        min_value=1,
+        max_value=16,
+        description="Number of autoregressive draft steps per verification round (1 to 16).",
+    ),
+    FlagSpec(
+        "--speculative-eagle-topk",
+        "int",
+        min_value=1,
+        max_value=16,
+        description="Top-k branching factor per EAGLE draft step (1 to 16).",
+    ),
+    FlagSpec(
+        "--speculative-num-draft-tokens",
+        "int",
+        min_value=1,
+        max_value=64,
+        description="Maximum candidate draft tokens per round (1 to 64).",
+    ),
 )
 
 LLAMA_CPP_FLAG_SPECS: tuple[FlagSpec, ...] = (
@@ -461,14 +534,14 @@ LLAMA_CPP_FLAG_SPECS: tuple[FlagSpec, ...] = (
         "--cache-type-k",
         "enum",
         aliases=("-ctk",),
-        choices=("f16", "bf16", "q8_0", "q4_0", "q4_1", "iq4_nl"),
+        choices=("f16", "bf16", "f8_e4m3", "q8_0", "q5_1", "q5_0", "q4_0", "q4_1", "iq4_nl"),
         description="KV cache quantization type for K.",
     ),
     FlagSpec(
         "--cache-type-v",
         "enum",
         aliases=("-ctv",),
-        choices=("f16", "bf16", "q8_0", "q4_0", "q4_1", "iq4_nl"),
+        choices=("f16", "bf16", "f8_e4m3", "q8_0", "q5_1", "q5_0", "q4_0", "q4_1", "iq4_nl"),
         description="KV cache quantization type for V.",
     ),
     FlagSpec(
@@ -556,6 +629,7 @@ LLAMA_CPP_FLAG_SPECS: tuple[FlagSpec, ...] = (
     FlagSpec(
         "--n-cpu-moe",
         "int",
+        aliases=("-ncmoe",),
         min_value=0,
         max_value=256,
         description="Number of MoE layers kept in host CPU RAM (0 to 256).",
@@ -566,6 +640,48 @@ LLAMA_CPP_FLAG_SPECS: tuple[FlagSpec, ...] = (
         min_value=0,
         max_value=65536,
         description="GPU VRAM MiB reserved for hot MoE expert caching (0 to 65536).",
+    ),
+    FlagSpec(
+        "--moe-cache-fit",
+        "bool",
+        description="Auto-fit MoE expert cache & offload parameters to free VRAM and CPU.",
+    ),
+    FlagSpec(
+        "--spec-type",
+        "enum",
+        choices=(
+            "none",
+            "draft-mtp",
+            "draft-simple",
+            "draft-eagle3",
+            "draft-dflash",
+            "draft-dflash2",
+            "ngram-simple",
+            "ngram-map-k",
+            "ngram-map-k4v",
+            "ngram-mod",
+            "ngram-cache",
+        ),
+        description="llama.cpp speculative decoding strategy.",
+    ),
+    FlagSpec(
+        "--spec-draft-hf",
+        "model",
+        description="HuggingFace org/repo draft model for llama.cpp speculative decoding.",
+    ),
+    FlagSpec(
+        "--spec-draft-n-max",
+        "int",
+        min_value=1,
+        max_value=64,
+        description="Maximum speculative draft tokens per step (1 to 64).",
+    ),
+    FlagSpec(
+        "--spec-draft-n-min",
+        "int",
+        min_value=0,
+        max_value=32,
+        description="Minimum speculative draft tokens per step (0 to 32).",
     ),
 )
 
@@ -686,6 +802,27 @@ POLYSTRATA_FLAG_SPECS: tuple[FlagSpec, ...] = (
         "bool",
         description="Stream Qwen4 PLE n-gram embedding table directly instead of pinning in RAM.",
     ),
+    FlagSpec(
+        "--vram-pool",
+        "bool",
+        description="Claim free GPU VRAM once at load to reduce allocator fragmentation.",
+    ),
+    FlagSpec(
+        "--cold-expert-prefetch",
+        "bool",
+        description="Enable mmap prefetch (MADV_WILLNEED) for cold CPU experts.",
+    ),
+    FlagSpec(
+        "--dmtp-weights",
+        "enum",
+        choices=("auto", "nvfp4", "q8", "bf16"),
+        description="DMTP speculative drafter projection weight format.",
+    ),
+    FlagSpec(
+        "--draft-head-q4",
+        "bool",
+        description="Use 4-bit (Q4_0) draft LM head copy for Qwen4 DFlash2/MTP.",
+    ),
 )
 
 _CONFLICTING_FLAG_PAIRS: dict[str, tuple[tuple[str, str], ...]] = {
@@ -696,7 +833,9 @@ _CONFLICTING_FLAG_PAIRS: dict[str, tuple[tuple[str, str], ...]] = {
     "sglang": (
         ("--ple-offload-embedding", "--no-ple-offload-embedding"),
     ),
-    "llama_cpp": (),
+    "llama_cpp": (
+        ("--cpu-moe", "--n-cpu-moe"),
+    ),
     "polystrata": (
         ("--kv-whole", "--kv-resident"),
     ),
@@ -1028,6 +1167,40 @@ def _parse_flag_tokens(
         if flag_a in seen_canonical and flag_b in seen_canonical:
             raise ValueError(f"Conflicting flags '{flag_a}' and '{flag_b}' cannot be used together.")
 
+    if engine == "vllm":
+        spec_method = parsed_values.get("--speculative-config.method")
+        spec_tokens = parsed_values.get("--speculative-config.num_speculative_tokens")
+        spec_model = parsed_values.get("--speculative-config.model")
+        if (spec_tokens is not None or spec_model is not None) and not spec_method:
+            raise ValueError(
+                "Flag '--speculative-config.method' is required when setting speculative decoding options."
+            )
+        if spec_model is not None and spec_method in ("ngram", "suffix"):
+            raise ValueError(
+                f"Flag '--speculative-config.model' cannot be used with speculative method '{spec_method}'."
+            )
+    elif engine == "sglang":
+        sg_alg = parsed_values.get("--speculative-algorithm")
+        sg_children = (
+            "--speculative-draft-model-path",
+            "--speculative-num-steps",
+            "--speculative-eagle-topk",
+            "--speculative-num-draft-tokens",
+        )
+        if any(parsed_values.get(f) is not None for f in sg_children) and not sg_alg:
+            raise ValueError(
+                "Flag '--speculative-algorithm' is required when setting SGLang speculative decoding options."
+            )
+        if parsed_values.get("--speculative-draft-model-path") is not None and sg_alg == "NGRAM":
+            raise ValueError("Flag '--speculative-draft-model-path' cannot be used with algorithm 'NGRAM'.")
+    elif engine == "llama_cpp":
+        n_min = parsed_values.get("--spec-draft-n-min")
+        n_max = parsed_values.get("--spec-draft-n-max")
+        if n_min is not None and n_max is not None and int(n_min) > int(n_max):
+            raise ValueError(
+                f"Flag '--spec-draft-n-min' ({n_min}) cannot exceed '--spec-draft-n-max' ({n_max})."
+            )
+
     return parsed_values, extra_items
 
 
@@ -1088,8 +1261,14 @@ def merge_extra_args(engine: str, base_extra_args: str, override_extra_args: str
     _, over_items = _parse_flag_tokens(eng, over_tokens, allow_managed=False) if over_tokens else ({}, [])
 
     over_flags = {flag for flag, _ in over_items}
+    drop_flags = set(over_flags)
+    for flag_a, flag_b in _CONFLICTING_FLAG_PAIRS.get(eng, ()):
+        if flag_a in over_flags:
+            drop_flags.add(flag_b)
+        if flag_b in over_flags:
+            drop_flags.add(flag_a)
     merged: list[tuple[str, str | None]] = [
-        (flag, val) for flag, val in base_items if flag not in over_flags
+        (flag, val) for flag, val in base_items if flag not in drop_flags
     ]
     merged.extend(over_items)
     # Re-validate the merged argv to enforce conflicting-pair checks.
