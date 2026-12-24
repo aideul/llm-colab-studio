@@ -110,6 +110,7 @@ _chat_limiter = SlidingWindowLimiter(int(os.environ.get("CHAT_TEST_RATE_LIMIT_PE
 _inspect_limiter = SlidingWindowLimiter(int(os.environ.get("MODEL_INSPECT_RATE_LIMIT_PER_MIN", "20")), 60.0)
 _validate_limiter = SlidingWindowLimiter(int(os.environ.get("LAUNCH_VALIDATE_RATE_LIMIT_PER_MIN", "60")), 60.0)
 _action_limiter = SlidingWindowLimiter(int(os.environ.get("ACTION_RATE_LIMIT_PER_MIN", "30")), 60.0)
+_secret_limiter = SlidingWindowLimiter(int(os.environ.get("SECRET_UPDATE_RATE_LIMIT_PER_MIN", "15")), 60.0)
 
 OAUTH_RATE_LIMITED_PATHS = (
     "/api/colab-oauth/start",
@@ -131,6 +132,7 @@ _RATE_LIMIT_RULES: tuple[tuple[tuple[str, ...], SlidingWindowLimiter, str], ...]
     (("/api/chat/test",), _chat_limiter, "Too many quick test chat requests. Please wait 60 seconds."),
     (("/api/model/inspect",), _inspect_limiter, "Too many model inspection requests. Please wait 60 seconds."),
     (("/api/launch-command/validate",), _validate_limiter, "Too many launch command validation requests. Please wait 60 seconds."),
+    (("/api/secrets/hf-token",), _secret_limiter, "Too many secret update requests. Please wait 60 seconds."),
     (ACTION_RATE_LIMITED_PATHS, _action_limiter, "Too many runtime control requests. Please wait 60 seconds."),
 )
 
@@ -237,6 +239,10 @@ def reset_launch_validate_rate_limits() -> None:
 
 def reset_action_rate_limits() -> None:
     _action_limiter.reset()
+
+
+def reset_secret_rate_limits() -> None:
+    _secret_limiter.reset()
 
 
 async def _load_db_config(ctrl: ColabEngineController) -> None:
@@ -592,7 +598,7 @@ async def security_headers_and_csrf_middleware(request: Request, call_next):
                         )
                     )
 
-        if request.method == "POST":
+        if request.method == "POST" or (request.method == "DELETE" and path == "/api/secrets/hf-token"):
             for paths, limiter, err_msg in _RATE_LIMIT_RULES:
                 if path in paths:
                     if not limiter.allow(_client_ip(request)):
@@ -614,6 +620,59 @@ async def security_headers_and_csrf_middleware(request: Request, call_next):
 class ChangePasswordPayload(BaseModel):
     current_password: str
     new_password: str
+
+
+class HfTokenPayload(BaseModel):
+    token: str
+
+
+@app.post("/api/secrets/hf-token")
+async def api_set_hf_token(
+    payload: HfTokenPayload,
+    response: Response,
+    user: User = Depends(current_active_user),
+):
+    response.headers["Cache-Control"] = "no-store"
+    ctrl = get_controller()
+    try:
+        env_status = await asyncio.to_thread(ctrl.set_hf_token, payload.token)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+    except RuntimeError:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Encrypted keyring is unavailable; check KEYRING_ENCRYPTION_KEY or AUTH_SECRET.",
+        )
+    await _audit(user.email, "hf_token_updated", "stored in encrypted keyring")
+    return {
+        "ok": True,
+        "has_hf_token": bool(env_status.get("has_hf_token")),
+        "hf_token_source": str(env_status.get("hf_token_source") or "none"),
+    }
+
+
+@app.delete("/api/secrets/hf-token")
+async def api_clear_hf_token(
+    response: Response,
+    user: User = Depends(current_active_user),
+):
+    response.headers["Cache-Control"] = "no-store"
+    ctrl = get_controller()
+    try:
+        env_status = await asyncio.to_thread(ctrl.clear_hf_token)
+    except RuntimeError:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Encrypted keyring is unavailable; check KEYRING_ENCRYPTION_KEY or AUTH_SECRET.",
+        )
+    src = str(env_status.get("hf_token_source") or "none")
+    detail = "cleared keyring override (falling back to .env)" if src == "env" else "cleared keyring override"
+    await _audit(user.email, "hf_token_cleared", detail)
+    return {
+        "ok": True,
+        "has_hf_token": bool(env_status.get("has_hf_token")),
+        "hf_token_source": src,
+    }
 
 
 @app.post("/api/users/me/change-password")

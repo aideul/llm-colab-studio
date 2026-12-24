@@ -87,10 +87,22 @@ describe("AdvancedCommandEditor numeric drafts and ModelScalingTab fixes", () =>
     fireEvent.blur(ngl);
     expect(ngl.value).toBe("999");
 
-    // Test --reasoning-budget and mutual exclusion between --n-cpu-moe and --cpu-moe
+    // Test --reasoning-budget, --presence-penalty, --batch-size, --ubatch-size, and mutual exclusion between --n-cpu-moe and --cpu-moe
     const budget = screen.getByLabelText(/Reasoning Budget/i) as HTMLInputElement;
     fireEvent.change(budget, { target: { value: "2048" } });
     expect(screen.getByTestId("llama-raw").textContent).toContain("--reasoning-budget 2048");
+
+    const presence = screen.getByLabelText(/Presence Penalty/i) as HTMLInputElement;
+    fireEvent.change(presence, { target: { value: "1.0" } });
+    expect(screen.getByTestId("llama-raw").textContent).toContain("--presence-penalty 1.0");
+
+    const batchSize = screen.getByLabelText(/^Batch Size/i) as HTMLInputElement;
+    fireEvent.change(batchSize, { target: { value: "2048" } });
+    expect(screen.getByTestId("llama-raw").textContent).toContain("--batch-size 2048");
+
+    const ubatchSize = screen.getByLabelText(/Micro-Batch Size/i) as HTMLInputElement;
+    fireEvent.change(ubatchSize, { target: { value: "64" } });
+    expect(screen.getByTestId("llama-raw").textContent).toContain("--ubatch-size 64");
 
     const nCpuMoe = screen.getByLabelText(/CPU MoE Layers/i) as HTMLInputElement;
     fireEvent.change(nCpuMoe, { target: { value: "16" } });

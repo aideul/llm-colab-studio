@@ -378,6 +378,101 @@ def _resolve_and_download_mmproj(cfg, resolved_gguf_file, hf_tok, lf):
     if not local_mmproj_path.startswith(os.path.realpath(local_dir) + os.sep):
         raise RuntimeError("Resolved mmproj path escapes model download directory.")
     return mmproj_file, local_mmproj_path
+
+def _resolve_and_download_draft_gguf(draft_repo, draft_file, cfg, hf_tok, lf):
+    from huggingface_hub import HfApi, hf_hub_download, snapshot_download
+
+    clean_repo = str(draft_repo or "").strip()
+    if (
+        not re.match(r"^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$", clean_repo)
+        or ".." in clean_repo
+        or clean_repo.startswith("-")
+        or "/-" in clean_repo
+    ):
+        raise RuntimeError("Unsafe draft repository rejected: " + clean_repo)
+
+    safe_repo_dir = re.sub(r"[^A-Za-z0-9._-]+", "_", clean_repo)
+    local_dir = os.path.join("/content/models", safe_repo_dir)
+    os.makedirs(local_dir, exist_ok=True)
+    clean_file = str(draft_file or "").strip()
+    if clean_file:
+        if (
+            not clean_file.lower().endswith(".gguf")
+            or clean_file.startswith(("/", "-"))
+            or ".." in clean_file
+            or "//" in clean_file
+        ):
+            raise RuntimeError("Unsafe draft GGUF filename rejected: " + clean_file)
+
+    lora_re = re.compile(cfg["gguf_lora_re"], re.IGNORECASE)
+    legacy_re = re.compile(cfg["gguf_legacy_re"], re.IGNORECASE)
+    shard_re = re.compile(cfg["gguf_shard_re"], re.IGNORECASE)
+
+    if not clean_file:
+        api = HfApi(token=hf_tok or None)
+        repo_files = [
+            f for f in api.list_repo_files(clean_repo)
+            if f.lower().endswith(".gguf")
+            and "mmproj" not in os.path.basename(f).lower()
+            and not lora_re.search(f)
+            and not f.startswith(("/", "-"))
+            and ".." not in f
+            and "//" not in f
+        ]
+        if not repo_files:
+            raise RuntimeError("No draft .gguf files found in HuggingFace repository " + clean_repo)
+        modern_files = [f for f in repo_files if not legacy_re.match(f)]
+        if modern_files:
+            repo_files = modern_files
+        groups = {}
+        for f in repo_files:
+            sm = shard_re.match(f)
+            if sm:
+                gkey = sm.group("base").lower()
+                sidx = int(sm.group("idx"))
+            else:
+                gkey = f[:-5].lower()
+                sidx = 1
+            groups.setdefault(gkey, []).append((sidx, f))
+        primaries = sorted(sorted(items, key=lambda pair: (pair[0], pair[1]))[0][1] for items in groups.values())
+        draft_tagged = [
+            f for f in primaries
+            if any(tok in os.path.basename(f).lower() for tok in ("dflash", "dspark", "mtp", "draft"))
+        ]
+        search_pool = draft_tagged if draft_tagged else primaries
+        chosen = None
+        for pref_tag in cfg["gguf_preferred_order"]:
+            pref_re = re.compile(r"(?:^|[^A-Za-z0-9])" + re.escape(pref_tag) + r"(?:$|[^A-Za-z0-9])", re.IGNORECASE)
+            matches = [f for f in search_pool if pref_re.search(f)]
+            if matches:
+                chosen = matches[0]
+                break
+        clean_file = chosen or search_pool[0]
+
+    shard_m = shard_re.match(clean_file)
+    lf.write("[bootstrap] Downloading draft GGUF from " + clean_repo + " (" + clean_file + ")...\n")
+    lf.flush()
+    if shard_m:
+        pattern = shard_m.group("base") + "-*-of-*.gguf"
+        snapshot_download(
+            repo_id=clean_repo,
+            allow_patterns=[pattern],
+            local_dir=local_dir,
+            token=hf_tok or None,
+        )
+        local_draft_path = os.path.realpath(os.path.join(local_dir, clean_file))
+    else:
+        local_draft_path = os.path.realpath(
+            hf_hub_download(
+                repo_id=clean_repo,
+                filename=clean_file,
+                local_dir=local_dir,
+                token=hf_tok or None,
+            )
+        )
+    if not local_draft_path.startswith(os.path.realpath(local_dir) + os.sep):
+        raise RuntimeError("Resolved draft GGUF path escapes model download directory.")
+    return clean_file, local_draft_path
 """.strip()
 
 _REMOTE_HF_SAFETENSORS_SUBPATH_HELPER = r"""
@@ -1772,6 +1867,33 @@ def main():
         safe_cmd[0] = llama_bin
     placeholder = str(cfg["local_model_placeholder"])
     safe_cmd = [local_gguf_path if tok == placeholder else tok for tok in safe_cmd]
+
+    # Translate --spec-draft-hf / --spec-draft-hf-file into a locally downloaded -md path
+    # (llama-server builds with -DLLAMA_CURL=OFF and has no --spec-draft-hf-file flag).
+    draft_repo = None
+    draft_file = None
+    stripped_cmd = []
+    idx_c = 0
+    while idx_c < len(safe_cmd):
+        tok_c = safe_cmd[idx_c]
+        if tok_c in ("--spec-draft-hf", "--hf-repo-draft", "-hfrd") and idx_c + 1 < len(safe_cmd):
+            draft_repo = safe_cmd[idx_c + 1]
+            idx_c += 2
+            continue
+        if tok_c in ("--spec-draft-hf-file", "--hf-file-draft") and idx_c + 1 < len(safe_cmd):
+            draft_file = safe_cmd[idx_c + 1]
+            idx_c += 2
+            continue
+        stripped_cmd.append(tok_c)
+        idx_c += 1
+    safe_cmd = stripped_cmd
+
+    if draft_repo:
+        _resolved_draft_file, local_draft_path = _resolve_and_download_draft_gguf(draft_repo, draft_file, cfg, hf_tok, lf)
+        safe_cmd.extend(["-md", local_draft_path])
+        lf.write("[bootstrap] Draft GGUF ready at " + local_draft_path + "\n")
+        lf.flush()
+
     if local_mmproj_path:
         safe_cmd.extend(["--mmproj", local_mmproj_path])
         vram_mib = _gpu_min_vram_mib()

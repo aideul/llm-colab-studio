@@ -33,6 +33,7 @@ import {
   NO_PENDING_ACTIONS,
   posixSingleQuote,
 } from "@/lib/format";
+import { formatContextLabel } from "@/lib/launchArgs";
 import type { ToastVariant } from "@/lib/toast";
 import { useCopyFeedback } from "@/lib/useCopyFeedback";
 import { cn } from "@/lib/utils";
@@ -850,7 +851,7 @@ export function OverviewTab({
             <div className="mt-1 flex items-baseline gap-1.5 min-w-0">
               <span className="text-xl font-semibold tabular-nums">{config.max_num_seqs}u</span>
               <span className="focus-aside font-mono text-xs text-muted-foreground whitespace-nowrap">
-                @ {Math.round(config.max_model_len / 1024)}K
+                @ {formatContextLabel(config.max_model_len)}
               </span>
             </div>
           </div>

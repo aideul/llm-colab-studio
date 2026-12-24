@@ -550,6 +550,19 @@ LLAMA_CPP_FLAG_SPECS: tuple[FlagSpec, ...] = (
         description="Enable Jinja chat template processing.",
     ),
     FlagSpec(
+        "--reasoning",
+        "enum",
+        aliases=("-rea",),
+        choices=("on", "off", "auto"),
+        description="Enable or disable reasoning/thinking mode in the chat template (on, off, or auto).",
+    ),
+    FlagSpec(
+        "--reasoning-effort",
+        "enum",
+        choices=("default", "minimal", "low", "medium", "high", "xhigh", "max"),
+        description="Reasoning effort level passed to the chat template.",
+    ),
+    FlagSpec(
         "--reasoning-format",
         "enum",
         choices=("deepseek", "none", "auto"),
@@ -622,6 +635,13 @@ LLAMA_CPP_FLAG_SPECS: tuple[FlagSpec, ...] = (
         description="Default repetition penalty (0.8 to 2.0).",
     ),
     FlagSpec(
+        "--presence-penalty",
+        "float",
+        min_value=-2.0,
+        max_value=2.0,
+        description="Default presence penalty (-2.0 to 2.0; 0.0 disables, 1.0-1.5 curbs overlong reasoning).",
+    ),
+    FlagSpec(
         "--cpu-moe",
         "bool",
         description="Keep all Mixture-of-Experts weights in host CPU RAM.",
@@ -667,7 +687,14 @@ LLAMA_CPP_FLAG_SPECS: tuple[FlagSpec, ...] = (
     FlagSpec(
         "--spec-draft-hf",
         "model",
+        aliases=("--hf-repo-draft", "-hfrd"),
         description="HuggingFace org/repo draft model for llama.cpp speculative decoding.",
+    ),
+    FlagSpec(
+        "--spec-draft-hf-file",
+        "gguf_file",
+        aliases=("--hf-file-draft",),
+        description="Specific draft .gguf filename (or first shard) inside --spec-draft-hf repository.",
     ),
     FlagSpec(
         "--spec-draft-n-max",
@@ -1045,6 +1072,9 @@ def _parse_typed_value(spec: FlagSpec, raw_val: str, used_flag: str) -> tuple[An
             raise ValueError(
                 f"Flag '{used_flag}' must be between {spec.min_value:g} and {spec.max_value:g} (got {raw_val})."
             )
+        if val_f == 0.0:
+            val_f = 0.0
+            return val_f, "0.0"
         canonical_str = f"{val_f:g}" if "." in f"{val_f:g}" else f"{val_f:.1f}"
         if len(raw_val) <= 12 and not raw_val.startswith("-0"):
             canonical_str = raw_val
@@ -1148,12 +1178,14 @@ def _parse_flag_tokens(
             if i + 1 >= n:
                 raise ValueError(f"Flag '{flag_name}' is missing its required value.")
             raw_val = tokens[i + 1]
-            # Allow negative integers only for flags whose min_value < 0 (e.g. --reasoning-budget -1)
+            # Allow negative numbers only for flags whose min_value < 0 (e.g. --reasoning-budget -1, --presence-penalty -0.5)
             if raw_val.startswith("-") and not (
-                spec.value_type == "int"
-                and spec.min_value is not None
+                spec.min_value is not None
                 and spec.min_value < 0
-                and STRICT_INT_RE.match(raw_val)
+                and (
+                    (spec.value_type == "int" and STRICT_INT_RE.match(raw_val))
+                    or (spec.value_type == "float" and STRICT_FLOAT_RE.match(raw_val))
+                )
             ):
                 raise ValueError(f"Flag '{flag_name}' requires a value before '{raw_val}'.")
             i += 2
@@ -1199,6 +1231,17 @@ def _parse_flag_tokens(
         if n_min is not None and n_max is not None and int(n_min) > int(n_max):
             raise ValueError(
                 f"Flag '--spec-draft-n-min' ({n_min}) cannot exceed '--spec-draft-n-max' ({n_max})."
+            )
+        draft_repo = parsed_values.get("--spec-draft-hf")
+        draft_file = parsed_values.get("--spec-draft-hf-file")
+        spec_type = parsed_values.get("--spec-type")
+        if draft_file is not None and not draft_repo:
+            raise ValueError("Flag '--spec-draft-hf' is required when setting '--spec-draft-hf-file'.")
+        if (draft_repo is not None or draft_file is not None) and (
+            spec_type == "none" or (isinstance(spec_type, str) and spec_type.startswith("ngram-"))
+        ):
+            raise ValueError(
+                f"Flag '--spec-draft-hf' cannot be used with speculative type '{spec_type}'."
             )
 
     return parsed_values, extra_items

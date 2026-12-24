@@ -215,4 +215,75 @@ describe("ModelScalingTab", () => {
     );
     expect(screen.getByRole("button", { name: /Applying\.\.\./i })).toBeDisabled();
   });
+
+  it("shows 512K/1M presets gated by native context and smart Gated Repo badge based on HF_TOKEN", () => {
+    const base = createSnapshot();
+    const gatedMeta = {
+      verified: true,
+      exists: true,
+      gated: true,
+      model_id: "orcarouter/Muse-Glimmer-1.5-30B-abliterated-GGUF",
+      format: "gguf" as const,
+      has_gguf: true,
+      has_safetensors: false,
+      recommended_engine: "llama_cpp" as const,
+      detected_bits: 5,
+      precision_label: "GGUF",
+      weights_gib: 16.73,
+      has_multiple_quants: false,
+      gguf_quants: [],
+      mmproj_files: [],
+      selected_gguf_quant: null,
+      safetensors_variants: [],
+      arch_known: true,
+      arch_summary: "MuseGlimmerForConditionalGeneration",
+      kv_params: null,
+      max_position_embeddings: 524288,
+      warnings: ["Repository is gated on HuggingFace; ensure HF_TOKEN has accepted access terms."],
+      error: null,
+    };
+    const { rerender } = render(
+      <TooltipProvider>
+        <ModelScalingTab
+          snapshot={createSnapshot({
+            env: { ...base.env, has_hf_token: true, hf_token_source: "keyring" },
+            config: {
+              engine: "llama_cpp",
+              model: "orcarouter/Muse-Glimmer-1.5-30B-abliterated-GGUF",
+              max_model_len: 262144,
+              model_meta: gatedMeta,
+            },
+          })}
+          onSaved={vi.fn()}
+          onRestartEngine={vi.fn()}
+          onToast={vi.fn()}
+        />
+      </TooltipProvider>
+    );
+
+    expect(screen.getByText(/Gated Repo · HF_TOKEN Active/i)).toBeInTheDocument();
+    expect(screen.getByText(/HF_TOKEN is configured/i)).toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: /512K context window/i })).toBeEnabled();
+    expect(screen.getByRole("radio", { name: /1M context window/i })).toBeDisabled();
+
+    rerender(
+      <TooltipProvider>
+        <ModelScalingTab
+          snapshot={createSnapshot({
+            env: { ...base.env, has_hf_token: false, hf_token_source: "none" },
+            config: {
+              engine: "llama_cpp",
+              model: "orcarouter/Muse-Glimmer-1.5-30B-abliterated-GGUF",
+              max_model_len: 262144,
+              model_meta: gatedMeta,
+            },
+          })}
+          onSaved={vi.fn()}
+          onRestartEngine={vi.fn()}
+          onToast={vi.fn()}
+        />
+      </TooltipProvider>
+    );
+    expect(screen.getByText(/Gated Repo \(HF_TOKEN Missing\)/i)).toBeInTheDocument();
+  });
 });

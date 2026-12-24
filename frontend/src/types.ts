@@ -315,6 +315,7 @@ export interface AppSnapshot {
     public_url: string | null;
     has_vllm_api_key: boolean;
     has_hf_token: boolean;
+    hf_token_source?: "keyring" | "env" | "none";
     colab_auth: string;
   };
   config: RuntimeConfig;

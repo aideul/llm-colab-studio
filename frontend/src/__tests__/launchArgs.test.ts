@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
+  CONTEXT_PRESETS,
   DEFAULT_EXTRA_LLAMA_ARGS,
   DEFAULT_EXTRA_SGLANG_ARGS,
   DEFAULT_EXTRA_VLLM_ARGS,
   DEFAULT_MODEL_ID,
   DEFAULT_SERVED_MODEL_NAME,
   buildGeneratedCommand,
+  formatContextLabel,
   formatFlagConstraint,
   formatTpsRange,
   getExtraFlagValue,
@@ -50,9 +52,17 @@ describe("launchArgs parsing and mutation", () => {
   });
 
   it("handles negative numeric flag values and removes blank values", () => {
-    const neg = "--n-gpu-layers -1 --jinja";
+    const neg = "--n-gpu-layers -1 --presence-penalty -0.5 -rea on --hf-file-draft dflash.gguf --jinja";
     expect(getExtraFlagValue("llama_cpp", neg, "--n-gpu-layers")).toBe("-1");
+    expect(getExtraFlagValue("llama_cpp", neg, "--presence-penalty")).toBe("-0.5");
+    expect(getExtraFlagValue("llama_cpp", neg, "--reasoning")).toBe("on");
+    expect(getExtraFlagValue("llama_cpp", neg, "--spec-draft-hf-file")).toBe("dflash.gguf");
     expect(hasExtraBoolFlag("llama_cpp", neg, "--jinja")).toBe(true);
+
+    expect(CONTEXT_PRESETS.some((p) => p.label === "512K" && p.value === 524288)).toBe(true);
+    expect(CONTEXT_PRESETS.some((p) => p.label === "1M" && p.value === 1048576)).toBe(true);
+    expect(formatContextLabel(524288)).toBe("512K");
+    expect(formatContextLabel(1048576)).toBe("1M");
 
     const removed = updateExtraValueFlag("llama_cpp", DEFAULT_EXTRA_LLAMA_ARGS, "--cache-type-k", "   ");
     expect(getExtraFlagValue("llama_cpp", removed, "--cache-type-k")).toBe("");

@@ -1833,10 +1833,17 @@ export function ModelScalingTab({
                     </Badge>
                   ) : null}
                   {activeModelMeta.gated ? (
-                    <Badge variant="warning">
-                      <Lock className="h-3 w-3" />
-                      Gated Repo (HF_TOKEN)
-                    </Badge>
+                    snapshot.env?.has_hf_token ? (
+                      <Badge variant="success" className="font-medium">
+                        <Lock className="h-3 w-3" />
+                        Gated Repo · HF_TOKEN Active
+                      </Badge>
+                    ) : (
+                      <Badge variant="warning">
+                        <Lock className="h-3 w-3" />
+                        Gated Repo (HF_TOKEN Missing)
+                      </Badge>
+                    )
                   ) : null}
                 </div>
                 {activeModelMeta.max_position_embeddings ? (
@@ -1877,15 +1884,34 @@ export function ModelScalingTab({
 
               {activeModelMeta.warnings.length > 0 ? (
                 <div className="space-y-1">
-                  {activeModelMeta.warnings.map((w, idx) => (
-                    <div
-                      key={idx}
-                      className="flex items-start gap-2 text-[11px] text-amber-600 dark:text-amber-400"
-                    >
-                      <AlertTriangle className="h-3.5 w-3.5 shrink-0 mt-0.5" />
-                      <span>{w}</span>
-                    </div>
-                  ))}
+                  {activeModelMeta.warnings.map((w, idx) => {
+                    const isGatedNotice =
+                      Boolean(snapshot.env?.has_hf_token) &&
+                      /repository is gated on huggingface/i.test(w);
+                    if (isGatedNotice) {
+                      return (
+                        <div
+                          key={idx}
+                          className="flex items-start gap-2 text-[11px] text-muted-foreground"
+                        >
+                          <Lock className="h-3.5 w-3.5 shrink-0 mt-0.5 text-success" />
+                          <span>
+                            Repository is gated on HuggingFace; HF_TOKEN is configured — ensure your
+                            HuggingFace account has accepted access terms.
+                          </span>
+                        </div>
+                      );
+                    }
+                    return (
+                      <div
+                        key={idx}
+                        className="flex items-start gap-2 text-[11px] text-amber-600 dark:text-amber-400"
+                      >
+                        <AlertTriangle className="h-3.5 w-3.5 shrink-0 mt-0.5" />
+                        <span>{w}</span>
+                      </div>
+                    );
+                  })}
                 </div>
               ) : null}
 
@@ -2126,6 +2152,7 @@ export function ModelScalingTab({
             </div>
             <ToggleGroup
               type="single"
+              className="flex-wrap justify-start sm:justify-end"
               aria-labelledby="context-window-label"
               value={String(maxLen)}
               onValueChange={(val) => {
@@ -2137,16 +2164,29 @@ export function ModelScalingTab({
                 setCommandDirty(false);
               }}
             >
-              {CONTEXT_PRESETS.map((p) => (
-                <ActionTooltip
-                  key={p.value}
-                  content={`Set max context length per session to ${p.value.toLocaleString()} tokens`}
-                >
-                  <ToggleGroupItem value={String(p.value)} aria-label={`${p.label} context window`}>
-                    {p.label}
-                  </ToggleGroupItem>
-                </ActionTooltip>
-              ))}
+              {CONTEXT_PRESETS.map((p) => {
+                const nativeMaxCtx = activeModelMeta?.max_position_embeddings ?? null;
+                const exceedsNative =
+                  nativeMaxCtx != null && nativeMaxCtx > 0 && p.value > nativeMaxCtx && maxLen !== p.value;
+                return (
+                  <ActionTooltip
+                    key={p.value}
+                    content={
+                      exceedsNative
+                        ? `${p.label} exceeds model native context (${nativeMaxCtx.toLocaleString()} tokens)`
+                        : `Set max context length per session to ${p.value.toLocaleString()} tokens`
+                    }
+                  >
+                    <ToggleGroupItem
+                      value={String(p.value)}
+                      disabled={exceedsNative}
+                      aria-label={`${p.label} context window`}
+                    >
+                      {p.label}
+                    </ToggleGroupItem>
+                  </ActionTooltip>
+                );
+              })}
             </ToggleGroup>
           </div>
 

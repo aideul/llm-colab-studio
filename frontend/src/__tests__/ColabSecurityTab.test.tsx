@@ -179,4 +179,73 @@ describe("ColabSecurityTab 3-step DISCONNECT gate and password change form", () 
     expect(onToast).toHaveBeenCalledWith(expect.stringContaining("updated"), "success");
     expect(onReload).toHaveBeenCalled();
   });
+
+  it("saves and clears write-only HF_TOKEN via /api/secrets/hf-token", async () => {
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({ ok: true, has_hf_token: true, hf_token_source: "keyring" }),
+          { status: 200 }
+        )
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({ ok: true, has_hf_token: true, hf_token_source: "env" }),
+          { status: 200 }
+        )
+      );
+
+    const base = createSnapshot();
+    const { rerender, onReload, onToast } = renderSecurityTab(
+      createSnapshot({ env: { ...base.env, has_hf_token: false, hf_token_source: "none" } })
+    );
+
+    expect(screen.getByText("Not Configured")).toBeInTheDocument();
+    const input = screen.getByLabelText(/New HF_TOKEN \(write-only\)/i) as HTMLInputElement;
+    const saveBtn = screen.getByRole("button", { name: /Save Token/i });
+    const clearBtn = screen.getByRole("button", { name: /Clear Keyring Token/i });
+
+    expect(saveBtn).toBeDisabled();
+    expect(clearBtn).toBeDisabled();
+
+    fireEvent.change(input, { target: { value: "hf_test_secret_token_123456" } });
+    expect(saveBtn).toBeEnabled();
+    fireEvent.click(saveBtn);
+
+    await waitFor(() => {
+      expect(fetchSpy).toHaveBeenCalledWith(
+        "/api/secrets/hf-token",
+        expect.objectContaining({
+          method: "POST",
+          body: JSON.stringify({ token: "hf_test_secret_token_123456" }),
+        })
+      );
+    });
+    expect(input.value).toBe("");
+    expect(onToast).toHaveBeenCalledWith(expect.stringContaining("encrypted keyring"), "success");
+    expect(onReload).toHaveBeenCalled();
+
+    rerender(
+      <TooltipProvider>
+        <ColabSecurityTab
+          snapshot={createSnapshot({ env: { ...base.env, has_hf_token: true, hf_token_source: "keyring" } })}
+          onReload={onReload}
+          onToast={onToast}
+        />
+      </TooltipProvider>
+    );
+    expect(screen.getByText("Configured (Encrypted Keyring)")).toBeInTheDocument();
+    const clearBtnEnabled = screen.getByRole("button", { name: /Clear Keyring Token/i });
+    expect(clearBtnEnabled).toBeEnabled();
+    fireEvent.click(clearBtnEnabled);
+
+    await waitFor(() => {
+      expect(fetchSpy).toHaveBeenCalledWith(
+        "/api/secrets/hf-token",
+        expect.objectContaining({ method: "DELETE" })
+      );
+    });
+    expect(onToast).toHaveBeenCalledWith(expect.stringContaining("Falling back to .env HF_TOKEN"), "warning");
+  });
 });

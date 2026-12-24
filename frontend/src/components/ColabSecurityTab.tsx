@@ -12,6 +12,7 @@ import {
   Loader2,
   Power,
   ShieldCheck,
+  Trash2,
   Unlink,
 } from "lucide-react";
 import type { AppSnapshot, ColabSessionItem } from "@/types";
@@ -39,8 +40,8 @@ import { ActionTooltip } from "@/components/ui/tooltip";
 function auditActionVariant(action: string): "success" | "warning" | "danger" | "default" | "outline" {
   const a = action.toLowerCase();
   if (/disconnect|stop_|revoke|delete|fail/.test(a)) return "danger";
-  if (/oauth_start|auto|pause|guard/.test(a)) return "warning";
-  if (/oauth_finish|deploy|start|login|password/.test(a)) return "success";
+  if (/oauth_start|auto|pause|guard|hf_token_cleared/.test(a)) return "warning";
+  if (/oauth_finish|deploy|start|login|password|hf_token_updated/.test(a)) return "success";
   return "default";
 }
 
@@ -86,6 +87,16 @@ export function ColabSecurityTab({
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [pwLoading, setPwLoading] = useState(false);
+
+  // Write-only HuggingFace access token stored in EncryptedFileKeyring
+  const [hfTokenInput, setHfTokenInput] = useState("");
+  const [hfTokenSaving, setHfTokenSaving] = useState(false);
+  const [hfTokenClearing, setHfTokenClearing] = useState(false);
+  const hfTokenSource =
+    snapshot.env?.hf_token_source ?? (snapshot.env?.has_hf_token ? "env" : "none");
+  const hasHfToken = Boolean(snapshot.env?.has_hf_token);
+  const hfTokenTrimmed = hfTokenInput.trim();
+  const hfTokenValid = hfTokenTrimmed.length >= 8 && hfTokenTrimmed.length <= 512;
   const [expandedAuditId, setExpandedAuditId] = useState<number | null>(null);
   const { copiedKey: copiedAuditId, copy: copyAuditWithFeedback } = useCopyFeedback<number>();
 
@@ -184,6 +195,48 @@ export function ColabSecurityTab({
       void onReload();
     } finally {
       setDisconnectMode(null);
+    }
+  }
+
+  async function handleSaveHfToken(e: React.FormEvent) {
+    e.preventDefault();
+    if (!hfTokenValid) {
+      onToast("Enter a valid HuggingFace token (8-512 characters).", "error");
+      return;
+    }
+    setHfTokenSaving(true);
+    try {
+      await apiRequest("/api/secrets/hf-token", {
+        method: "POST",
+        body: JSON.stringify({ token: hfTokenTrimmed }),
+      });
+      setHfTokenInput("");
+      onToast("HuggingFace token saved to encrypted keyring (active immediately).", "success");
+      void onReload();
+    } catch (err) {
+      if (!(err instanceof UnauthorizedError)) {
+        onToast(err instanceof Error ? err.message : "Failed to save HuggingFace token.", "error");
+      }
+    } finally {
+      setHfTokenSaving(false);
+    }
+  }
+
+  async function handleClearHfToken() {
+    setHfTokenClearing(true);
+    try {
+      const res = await apiRequest<{ hf_token_source?: string }>("/api/secrets/hf-token", {
+        method: "DELETE",
+      });
+      const fallback = res?.hf_token_source === "env" ? " Falling back to .env HF_TOKEN." : "";
+      onToast(`Cleared HuggingFace token from encrypted keyring.${fallback}`, "warning");
+      void onReload();
+    } catch (err) {
+      if (!(err instanceof UnauthorizedError)) {
+        onToast(err instanceof Error ? err.message : "Failed to clear HuggingFace token.", "error");
+      }
+    } finally {
+      setHfTokenClearing(false);
     }
   }
 
@@ -710,6 +763,57 @@ export function ColabSecurityTab({
           </CardContent>
         </Card>
       </div>
+
+      {/* Write-Only Encrypted HuggingFace Access Token (HF_TOKEN) */}
+      <Card>
+        <CardHeader className="flex-row flex-wrap items-center justify-between gap-2 pb-3.5">
+          <CardTitle className="flex items-center gap-2.5">
+            <CardIcon icon={KeyRound} />
+            HuggingFace Access Token (HF_TOKEN)
+          </CardTitle>
+          <Badge variant={hasHfToken ? "success" : "outline"}>
+            {hfTokenSource === "keyring"
+              ? "Configured (Encrypted Keyring)"
+              : hfTokenSource === "env"
+              ? "Configured (.env)"
+              : "Not Configured"}
+          </Badge>
+        </CardHeader>
+        <CardContent className="space-y-3.5">
+          <p className="text-xs text-muted-foreground leading-relaxed">
+            Optional token for gated/private HuggingFace repositories and higher download rate limits. Stored
+            write-only in the Fernet-encrypted keyring (mode <code className="font-mono">0600</code>), never echoed
+            back to the browser, and takes effect immediately without recreating the container.
+          </p>
+          <form onSubmit={handleSaveHfToken} className="flex flex-col gap-3 sm:flex-row sm:items-end">
+            <div className="flex flex-1 flex-col gap-1.5">
+              <Label htmlFor="hf-token-input">New HF_TOKEN (write-only)</Label>
+              <PasswordInput
+                id="hf-token-input"
+                autoComplete="off"
+                value={hfTokenInput}
+                onChange={(e) => setHfTokenInput(e.target.value)}
+                placeholder="hf_..."
+              />
+            </div>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <Button type="submit" variant="secondary" disabled={hfTokenSaving || !hfTokenValid}>
+                {hfTokenSaving ? <Loader2 className="size-3.5 animate-spin" /> : <KeyRound className="size-3.5" />}
+                Save Token
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={hfTokenClearing || hfTokenSource !== "keyring"}
+                onClick={() => void handleClearHfToken()}
+              >
+                {hfTokenClearing ? <Loader2 className="size-3.5 animate-spin" /> : <Trash2 className="size-3.5" />}
+                Clear Keyring Token
+              </Button>
+            </div>
+          </form>
+        </CardContent>
+      </Card>
 
       {/* PostgreSQL Security Audit Log */}
       <Card>

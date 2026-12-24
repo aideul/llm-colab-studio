@@ -68,7 +68,7 @@ from backend.colab_parsers import (
     strip_ansi,
 )
 from backend.concurrency import GPU_TOTAL_VRAM_GIB, calculate_concurrency
-from backend.hf_inspector import inspect_hf_model, sanitize_model_meta
+from backend.hf_inspector import clear_hf_inspect_cache, inspect_hf_model, sanitize_model_meta
 from backend.launch_args import (
     VALID_ENGINES,
     assert_safe_raw_string,
@@ -154,6 +154,8 @@ LOCKED_PRECISION = {
 
 DEFAULT_MODEL = "Qwen/Qwen4-35B-A3B-FP8"
 DEFAULT_SERVED_NAME = "qwen4-35b-a3b"
+HF_TOKEN_KEYRING_SERVICE = "llm-colab-studio"
+HF_TOKEN_KEYRING_USERNAME = "hf_token"
 
 CURATED_MODELS: list[dict[str, Any]] = [
     {
@@ -220,6 +222,7 @@ class ColabEngineController:
         self._cached_preview: str | None = None
 
         self.env_vars: dict[str, str] = {}
+        self._hf_token_source: str = "none"
         self.config: dict[str, Any] = {
             "autostart": True,
             "session_name": "llm-studio",
@@ -430,13 +433,26 @@ class ColabEngineController:
             py_level = logging.INFO
         logger.log(py_level, "%s", clean_msg)
 
+    def _read_hf_token_from_keyring(self) -> str:
+        """Read the optional UI-managed HF_TOKEN from EncryptedFileKeyring only."""
+        try:
+            kr = EncryptedFileKeyring()
+            val = kr.get_password(HF_TOKEN_KEYRING_SERVICE, HF_TOKEN_KEYRING_USERNAME)
+            return str(val or "").strip()
+        except Exception as exc:
+            logger.debug("Encrypted keyring HF_TOKEN unavailable: %s", exc)
+            return ""
+
     def reload_env(self, quiet: bool = False) -> dict[str, Any]:
         file_vals = load_dotenv_file(self.env_path)
         def _val(k: str) -> str:
             return (os.environ.get(k) or file_vals.get(k) or "").strip()
 
         vllm_key = _val("VLLM_API_KEY")
-        hf_token = _val("HF_TOKEN")
+        env_hf_token = _val("HF_TOKEN")
+        keyring_hf_token = self._read_hf_token_from_keyring()
+        hf_token = keyring_hf_token or env_hf_token
+        hf_token_source = "keyring" if keyring_hf_token else ("env" if env_hf_token else "none")
         colab_auth = _val("COLAB_AUTH").lower()
         if colab_auth not in ("", "oauth2", "adc"):
             colab_auth = ""
@@ -445,6 +461,7 @@ class ColabEngineController:
         public_proxy_url = _val("PUBLIC_PROXY_URL").rstrip("/")
 
         with self.lock:
+            self._hf_token_source = hf_token_source
             self.env_vars = {
                 "VLLM_API_KEY": vllm_key,
                 "HF_TOKEN": hf_token,
@@ -456,6 +473,41 @@ class ColabEngineController:
         if not quiet:
             self.log("Reloaded environment configuration.")
         return self.env_status()
+
+    def set_hf_token(self, raw_token: str) -> dict[str, Any]:
+        """Validate and store HF_TOKEN in EncryptedFileKeyring (write-only, mode 0600)."""
+        cleaned = (raw_token or "").strip()
+        if not cleaned:
+            raise ValueError("HuggingFace token cannot be empty.")
+        if len(cleaned) < 8 or len(cleaned) > 512:
+            raise ValueError("HuggingFace token length must be between 8 and 512 characters.")
+        if any(ord(ch) <= 0x20 or ord(ch) >= 0x7F for ch in cleaned):
+            raise ValueError("HuggingFace token contains invalid whitespace or control characters.")
+
+        kr = EncryptedFileKeyring()
+        file_path = getattr(kr, "file_path", None)
+        if file_path:
+            self._ensure_secure_keyring_file(file_path)
+        kr.set_password(HF_TOKEN_KEYRING_SERVICE, HF_TOKEN_KEYRING_USERNAME, cleaned)
+        if file_path and os.path.exists(file_path):
+            with contextlib.suppress(OSError):
+                os.chmod(file_path, 0o600)
+        clear_hf_inspect_cache()
+        status = self.reload_env(quiet=True)
+        self.log("Updated HF_TOKEN in encrypted keyring (takes effect immediately).")
+        return status
+
+    def clear_hf_token(self) -> dict[str, Any]:
+        """Remove UI-managed HF_TOKEN from EncryptedFileKeyring and fall back to .env if present."""
+        kr = EncryptedFileKeyring()
+        try:
+            kr.delete_password(HF_TOKEN_KEYRING_SERVICE, HF_TOKEN_KEYRING_USERNAME)
+        except PasswordDeleteError:
+            pass
+        clear_hf_inspect_cache()
+        status = self.reload_env(quiet=True)
+        self.log("Cleared HF_TOKEN from encrypted keyring.")
+        return status
 
     def get_config_snapshot(self) -> dict[str, Any]:
         """Return a thread-safe read-only copy of the current runtime configuration."""
@@ -505,12 +557,14 @@ class ColabEngineController:
     def env_status(self) -> dict[str, Any]:
         with self.lock:
             ev = dict(self.env_vars)
+            hf_source = self._hf_token_source
         pub_url = ev.get("PUBLIC_PROXY_URL") or None
         return {
             "public_proxy_url": pub_url or "",
             "public_url": pub_url,
             "has_vllm_api_key": bool(ev.get("VLLM_API_KEY")),
             "has_hf_token": bool(ev.get("HF_TOKEN")),
+            "hf_token_source": hf_source,
             "colab_auth": ev.get("COLAB_AUTH") or "oauth2",
         }
 

@@ -17,6 +17,7 @@ import {
 import type { AppSnapshot } from "@/types";
 import { apiRequest, logoutSession, setOnUnauthorized, UnauthorizedError } from "@/lib/api";
 import { getEngineDisplay, hasActiveSession, NO_PENDING_ACTIONS, resolveStopSessionTarget } from "@/lib/format";
+import { formatContextLabel } from "@/lib/launchArgs";
 import { safeGetStorage, safeSetStorage } from "@/lib/storage";
 import { inferToastVariant, type ToastVariant } from "@/lib/toast";
 import { cn } from "@/lib/utils";
@@ -564,7 +565,7 @@ export default function App() {
 
             <div className="flex items-center gap-1.5 text-xs text-muted-foreground shrink-0">
               <span className="hidden sm:inline font-mono">
-                {snapshot.config.max_num_seqs} users max · {Math.round(snapshot.config.max_model_len / 1024)}K ctx
+                {snapshot.config.max_num_seqs} users max · {formatContextLabel(snapshot.config.max_model_len)} ctx
               </span>
               <Button
                 size="icon"

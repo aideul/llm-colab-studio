@@ -308,8 +308,13 @@ function AdvancedCommandEditorBody({
       llamaFlashAttn: getExtraFlagValue("llama_cpp", extraLlamaArgs, "--flash-attn") || "on",
       llamaCacheK: getExtraFlagValue("llama_cpp", extraLlamaArgs, "--cache-type-k") || "q8_0",
       llamaCacheV: getExtraFlagValue("llama_cpp", extraLlamaArgs, "--cache-type-v") || "q8_0",
+      llamaReasoning: getExtraFlagValue("llama_cpp", extraLlamaArgs, "--reasoning"),
+      llamaReasoningEffort: getExtraFlagValue("llama_cpp", extraLlamaArgs, "--reasoning-effort"),
       llamaReasoningFmt: getExtraFlagValue("llama_cpp", extraLlamaArgs, "--reasoning-format") || "auto",
       llamaReasoningBudget: getExtraFlagValue("llama_cpp", extraLlamaArgs, "--reasoning-budget"),
+      llamaPresencePenalty: getExtraFlagValue("llama_cpp", extraLlamaArgs, "--presence-penalty"),
+      llamaBatchSize: getExtraFlagValue("llama_cpp", extraLlamaArgs, "--batch-size"),
+      llamaUbatchSize: getExtraFlagValue("llama_cpp", extraLlamaArgs, "--ubatch-size"),
       llamaNCpuMoe: getExtraFlagValue("llama_cpp", extraLlamaArgs, "--n-cpu-moe"),
       llamaMoeCacheMib: getExtraFlagValue("llama_cpp", extraLlamaArgs, "--moe-cache-mib"),
       llamaCpuMoe: hasExtraBoolFlag("llama_cpp", extraLlamaArgs, "--cpu-moe"),
@@ -317,6 +322,7 @@ function AdvancedCommandEditorBody({
       llamaSpecType: getExtraFlagValue("llama_cpp", extraLlamaArgs, "--spec-type"),
       llamaSpecMax: getExtraFlagValue("llama_cpp", extraLlamaArgs, "--spec-draft-n-max"),
       llamaSpecDraftHf: getExtraFlagValue("llama_cpp", extraLlamaArgs, "--spec-draft-hf"),
+      llamaSpecDraftFile: getExtraFlagValue("llama_cpp", extraLlamaArgs, "--spec-draft-hf-file"),
       llamaJinja: hasExtraBoolFlag("llama_cpp", extraLlamaArgs, "--jinja"),
     };
   }, [engine, extraVllmArgs, extraSglangArgs, extraLlamaArgs, extraPolystrataArgs]);
@@ -1214,6 +1220,47 @@ function AdvancedCommandEditorBody({
                 }
               />
 
+              <FlagSelect
+                id="llama-reasoning-mode"
+                label="Reasoning Mode (--reasoning)"
+                value={parsedFlags.llamaReasoning}
+                emptySentinel={SENTINEL_AUTO}
+                options={[
+                  { value: SENTINEL_AUTO, label: "Auto / Default" },
+                  { value: "on", label: "on" },
+                  { value: "off", label: "off" },
+                  { value: "auto", label: "auto" },
+                ]}
+                onChange={(val) =>
+                  onUpdateEngineExtraArgs(
+                    "llama_cpp",
+                    updateExtraValueFlag("llama_cpp", extraLlamaArgs, "--reasoning", val)
+                  )
+                }
+              />
+
+              <FlagSelect
+                id="llama-reasoning-effort"
+                label="Reasoning Effort (--reasoning-effort)"
+                value={parsedFlags.llamaReasoningEffort}
+                emptySentinel={SENTINEL_AUTO}
+                options={[
+                  { value: SENTINEL_AUTO, label: "Template Default" },
+                  { value: "minimal", label: "minimal" },
+                  { value: "low", label: "low" },
+                  { value: "medium", label: "medium" },
+                  { value: "high", label: "high" },
+                  { value: "xhigh", label: "xhigh" },
+                  { value: "max", label: "max" },
+                ]}
+                onChange={(val) =>
+                  onUpdateEngineExtraArgs(
+                    "llama_cpp",
+                    updateExtraValueFlag("llama_cpp", extraLlamaArgs, "--reasoning-effort", val)
+                  )
+                }
+              />
+
               <div className="flex flex-col gap-1.5">
                 <FieldLabel htmlFor="llama-reasoning-budget" label="Reasoning Budget (--reasoning-budget)" />
                 <Input
@@ -1232,6 +1279,71 @@ function AdvancedCommandEditorBody({
                     )
                   }
                 />
+              </div>
+
+              <div className="flex flex-col gap-1.5">
+                <FieldLabel htmlFor="llama-presence-penalty" label="Presence Penalty (--presence-penalty)" />
+                <Input
+                  id="llama-presence-penalty"
+                  type="number"
+                  min={-2}
+                  max={2}
+                  step={0.1}
+                  placeholder="0.0 (Off)"
+                  className="font-mono text-xs"
+                  value={parsedFlags.llamaPresencePenalty}
+                  onChange={(e) =>
+                    onUpdateEngineExtraArgs(
+                      "llama_cpp",
+                      updateExtraValueFlag("llama_cpp", extraLlamaArgs, "--presence-penalty", e.target.value)
+                    )
+                  }
+                />
+              </div>
+
+              <div className="flex flex-col gap-1.5">
+                <FieldLabel htmlFor="llama-batch-size" label="Batch Size (--batch-size / -b)" />
+                <Input
+                  id="llama-batch-size"
+                  type="number"
+                  min={128}
+                  max={16384}
+                  step={128}
+                  placeholder="Default (2048)"
+                  className="font-mono text-xs"
+                  value={parsedFlags.llamaBatchSize}
+                  onChange={(e) =>
+                    onUpdateEngineExtraArgs(
+                      "llama_cpp",
+                      updateExtraValueFlag("llama_cpp", extraLlamaArgs, "--batch-size", e.target.value)
+                    )
+                  }
+                />
+              </div>
+
+              <div className="flex flex-col gap-1.5">
+                <FieldLabel htmlFor="llama-ubatch-size" label="Micro-Batch Size (--ubatch-size / -ub)" />
+                <ActionTooltip
+                  content="512 maximizes prefill speed; try 64 if >128K recall degrades on repetitive data (CUDA FlashAttention FP16 accumulator, llama.cpp#35562)."
+                  wrap
+                >
+                  <Input
+                    id="llama-ubatch-size"
+                    type="number"
+                    min={64}
+                    max={8192}
+                    step={64}
+                    placeholder="Default (512)"
+                    className="font-mono text-xs"
+                    value={parsedFlags.llamaUbatchSize}
+                    onChange={(e) =>
+                      onUpdateEngineExtraArgs(
+                        "llama_cpp",
+                        updateExtraValueFlag("llama_cpp", extraLlamaArgs, "--ubatch-size", e.target.value)
+                      )
+                    }
+                  />
+                </ActionTooltip>
               </div>
 
               <div className="flex flex-col gap-1.5">
@@ -1297,6 +1409,10 @@ function AdvancedCommandEditorBody({
                   if (!val || val === "none") {
                     next = updateExtraValueFlag("llama_cpp", next, "--spec-draft-n-max", "");
                     next = updateExtraValueFlag("llama_cpp", next, "--spec-draft-hf", "");
+                    next = updateExtraValueFlag("llama_cpp", next, "--spec-draft-hf-file", "");
+                  } else if (val.startsWith("ngram-")) {
+                    next = updateExtraValueFlag("llama_cpp", next, "--spec-draft-hf", "");
+                    next = updateExtraValueFlag("llama_cpp", next, "--spec-draft-hf-file", "");
                   }
                   onUpdateEngineExtraArgs("llama_cpp", next);
                 }}
@@ -1323,22 +1439,54 @@ function AdvancedCommandEditorBody({
                       }
                     />
                   </div>
-                  <div className="flex flex-col gap-1.5">
-                    <FieldLabel htmlFor="llama-spec-draft-hf" label="Draft HF Repo (--spec-draft-hf)" />
-                    <Input
-                      id="llama-spec-draft-hf"
-                      type="text"
-                      placeholder="Optional org/repo"
-                      className="font-mono text-xs"
-                      value={parsedFlags.llamaSpecDraftHf}
-                      onChange={(e) =>
-                        onUpdateEngineExtraArgs(
-                          "llama_cpp",
-                          updateExtraValueFlag("llama_cpp", extraLlamaArgs, "--spec-draft-hf", e.target.value)
-                        )
-                      }
-                    />
-                  </div>
+                  {parsedFlags.llamaSpecType.startsWith("draft-") ? (
+                    <>
+                      <div className="flex flex-col gap-1.5">
+                        <FieldLabel htmlFor="llama-spec-draft-hf" label="Draft HF Repo (--spec-draft-hf)" />
+                        <Input
+                          id="llama-spec-draft-hf"
+                          type="text"
+                          placeholder="Optional org/repo"
+                          className="font-mono text-xs"
+                          value={parsedFlags.llamaSpecDraftHf}
+                          onChange={(e) => {
+                            let next = updateExtraValueFlag(
+                              "llama_cpp",
+                              extraLlamaArgs,
+                              "--spec-draft-hf",
+                              e.target.value
+                            );
+                            if (!e.target.value.trim()) {
+                              next = updateExtraValueFlag("llama_cpp", next, "--spec-draft-hf-file", "");
+                            }
+                            onUpdateEngineExtraArgs("llama_cpp", next);
+                          }}
+                        />
+                      </div>
+                      <div className="flex flex-col gap-1.5">
+                        <FieldLabel htmlFor="llama-spec-draft-file" label="Draft GGUF File (--spec-draft-hf-file)" />
+                        <Input
+                          id="llama-spec-draft-file"
+                          type="text"
+                          placeholder="Optional dflash-*.gguf"
+                          className="font-mono text-xs"
+                          disabled={!parsedFlags.llamaSpecDraftHf.trim()}
+                          value={parsedFlags.llamaSpecDraftFile}
+                          onChange={(e) =>
+                            onUpdateEngineExtraArgs(
+                              "llama_cpp",
+                              updateExtraValueFlag(
+                                "llama_cpp",
+                                extraLlamaArgs,
+                                "--spec-draft-hf-file",
+                                e.target.value
+                              )
+                            )
+                          }
+                        />
+                      </div>
+                    </>
+                  ) : null}
                 </>
               ) : null}
             </div>

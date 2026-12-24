@@ -55,6 +55,7 @@ export function createSnapshot(overrides: {
       public_url: null,
       has_vllm_api_key: true,
       has_hf_token: true,
+      hf_token_source: "env",
       colab_auth: "oauth2",
       ...(overrides.env ?? {}),
     },

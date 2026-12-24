@@ -6,7 +6,16 @@ export const CONTEXT_PRESETS = [
   { label: "64K", value: 65536 },
   { label: "128K", value: 131072 },
   { label: "256K", value: 262144 },
+  { label: "512K", value: 524288 },
+  { label: "1M", value: 1048576 },
 ];
+
+export function formatContextLabel(tokens: number): string {
+  if (tokens >= 1048576 && tokens % 1048576 === 0) {
+    return `${tokens / 1048576}M`;
+  }
+  return `${Math.round(tokens / 1024)}K`;
+}
 
 export const ENGINE_OPTIONS: Array<{
   id: EngineId;
@@ -121,6 +130,10 @@ const LLAMA_FLAG_ALIASES: Record<string, string> = {
   "-cb": "--cont-batching",
   "-t": "--threads",
   "-ncmoe": "--n-cpu-moe",
+  "-rea": "--reasoning",
+  "--hf-repo-draft": "--spec-draft-hf",
+  "-hfrd": "--spec-draft-hf",
+  "--hf-file-draft": "--spec-draft-hf-file",
 };
 
 interface ParsedExtraToken {
@@ -159,7 +172,7 @@ function parseExtraTokens(engine: EngineId, raw: string): ParsedExtraToken[] {
       continue;
     }
     const next = tokens[i + 1];
-    if (next !== undefined && (!next.startsWith("-") || /^-[0-9]+$/.test(next))) {
+    if (next !== undefined && (!next.startsWith("-") || /^-[0-9]+(?:\.[0-9]+)?$/.test(next))) {
       out.push({ flag: f, value: next });
       i += 1;
     } else {

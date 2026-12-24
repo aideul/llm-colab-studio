@@ -57,6 +57,7 @@ from backend.app import (  # noqa: E402
     reset_model_inspect_rate_limits,
     reset_oauth_rate_limits,
     reset_password_change_rate_limits,
+    reset_secret_rate_limits,
 )
 from backend.auth import UserCreate, UserManager  # noqa: E402
 from backend.colab_engine import (  # noqa: E402
@@ -6167,6 +6168,125 @@ class InferenceOptimizationsTests(unittest.TestCase):
             self.assertEqual(r_base.json()["speculative_overhead_gib"], 0.0)
             self.assertGreater(r_spec.json()["speculative_overhead_gib"], 0.0)
             self.assertGreater(r_spec.json()["overhead_gib"], r_base.json()["overhead_gib"])
+
+    def test_llama_presence_penalty_reasoning_and_draft_file_validation(self):
+        # Positive, negative, and -0.0 normalization for --presence-penalty
+        argv = validate_extra_args(
+            "llama_cpp",
+            "--presence-penalty 1.2 -rea on --reasoning-effort medium --spec-type draft-dflash2 --spec-draft-hf unsloth/Muse-Glimmer-1.5-30B-GGUF --hf-file-draft dflash-Muse-Glimmer-1.5-30B-Q4_K_M.gguf",
+        )
+        self.assertIn("--presence-penalty", argv)
+        self.assertIn("1.2", argv)
+        self.assertIn("--reasoning", argv)
+        self.assertIn("on", argv)
+        self.assertIn("--reasoning-effort", argv)
+        self.assertIn("medium", argv)
+        self.assertIn("--spec-draft-hf-file", argv)
+        self.assertIn("dflash-Muse-Glimmer-1.5-30B-Q4_K_M.gguf", argv)
+
+        neg_argv = validate_extra_args("llama_cpp", "--presence-penalty -0.5")
+        self.assertEqual(neg_argv, ["--presence-penalty", "-0.5"])
+
+        zero_argv = validate_extra_args("llama_cpp", "--presence-penalty -0.0")
+        self.assertEqual(zero_argv, ["--presence-penalty", "0.0"])
+
+        # Out-of-range and invalid cross-flag combinations rejected
+        for bad_args in (
+            "--presence-penalty 2.5",
+            "--presence-penalty -2.5",
+            "--reasoning invalid",
+            "--reasoning-effort extreme",
+            "--spec-draft-hf-file dflash.gguf",
+            "--spec-type ngram-cache --spec-draft-hf unsloth/Muse-Glimmer-1.5-30B-GGUF",
+            "--spec-type draft-dflash2 --spec-draft-hf unsloth/Muse-Glimmer-1.5-30B-GGUF --spec-draft-hf-file ../evil.gguf",
+            "--spec-type none --spec-draft-hf unsloth/Muse-Glimmer-1.5-30B-GGUF",
+        ):
+            with self.assertRaises(ValueError, msg=f"Should reject: {bad_args}"):
+                validate_extra_args("llama_cpp", bad_args)
+
+        # Remote bootstrapper translates --spec-draft-hf + --spec-draft-hf-file into -md download helper
+        code = build_remote_llama_launch_code(
+            model="orcarouter/Muse-Glimmer-1.5-30B-abliterated-GGUF",
+            served_name="Muse-Glimmer-1.5-30B",
+            max_num_seqs=1,
+            cfg={
+                "max_model_len": 524288,
+                "gguf_file": "Muse-Glimmer-1.5-30B-abliterated-Mix-18G.gguf",
+                "extra_llama_args": (
+                    "--flash-attn on --cache-type-k f16 --cache-type-v f16 "
+                    "--presence-penalty 1.0 --reasoning-effort medium "
+                    "--spec-type draft-dflash2 --spec-draft-hf unsloth/Muse-Glimmer-1.5-30B-GGUF "
+                    "--spec-draft-hf-file dflash-Muse-Glimmer-1.5-30B-Q4_K_M.gguf"
+                ),
+            },
+        )
+        ast.parse(code)
+        self.assertIn("def _resolve_and_download_draft_gguf", code)
+        self.assertIn('safe_cmd.extend(["-md", local_draft_path])', code)
+        self.assertIn("dflash-Muse-Glimmer-1.5-30B-Q4_K_M.gguf", code)
+
+    def test_hf_token_encrypted_keyring_api_override_fallback_and_redaction(self):
+        reset_secret_rate_limits()
+        env_fallback_tok = "hf_env_fallback_token_123456"
+        kr_tok = "hf_keyring_override_token_987654"
+        kr = EncryptedFileKeyring()
+        kr_path = Path(kr.file_path)
+
+        with patch.dict(os.environ, {"HF_TOKEN": env_fallback_tok}, clear=False):
+            ctrl = get_controller()
+            ctrl.reload_env(quiet=True)
+            try:
+                # Unauthenticated rejected
+                with _browser_client() as anon:
+                    r_unauth = anon.post("/api/secrets/hf-token", json={"token": kr_tok})
+                    self.assertEqual(r_unauth.status_code, 401)
+
+                with _browser_client() as client:
+                    MultiEngineLaunchSecurityAndInspectTests._login_admin(client)
+
+                    # Invalid tokens rejected
+                    for bad_tok in ("", "short", "hf_has space_12345", "hf_bad\nnewline_123"):
+                        r_bad = client.post("/api/secrets/hf-token", json={"token": bad_tok})
+                        self.assertEqual(r_bad.status_code, 400)
+
+                    # Save token to EncryptedFileKeyring (overrides .env immediately)
+                    r_save = client.post("/api/secrets/hf-token", json={"token": kr_tok})
+                    self.assertEqual(r_save.status_code, 200)
+                    self.assertEqual(r_save.headers.get("cache-control"), "no-store")
+                    self.assertEqual(
+                        r_save.json(),
+                        {"ok": True, "has_hf_token": True, "hf_token_source": "keyring"},
+                    )
+                    self.assertNotIn(kr_tok, r_save.text)
+                    self.assertTrue(kr_path.is_file())
+                    self.assertEqual(stat.S_IMODE(kr_path.stat().st_mode), 0o600)
+                    self.assertNotIn(kr_tok.encode("utf-8"), kr_path.read_bytes())
+                    live_ctrl = get_controller()
+                    self.assertEqual(live_ctrl.env_vars.get("HF_TOKEN"), kr_tok)
+                    self.assertEqual(live_ctrl._scrub_secrets(f"leak={kr_tok}"), "leak=[REDACTED]")
+
+                    # /api/state never echoes plaintext token in env or audits
+                    r_state = client.get("/api/state")
+                    self.assertEqual(r_state.status_code, 200)
+                    self.assertNotIn(kr_tok, r_state.text)
+                    self.assertEqual(r_state.json()["env"]["hf_token_source"], "keyring")
+
+                    # Clear keyring override falls back to .env HF_TOKEN
+                    r_del = client.delete("/api/secrets/hf-token")
+                    self.assertEqual(r_del.status_code, 200)
+                    self.assertEqual(r_del.headers.get("cache-control"), "no-store")
+                    self.assertEqual(
+                        r_del.json(),
+                        {"ok": True, "has_hf_token": True, "hf_token_source": "env"},
+                    )
+                    self.assertEqual(live_ctrl.env_vars.get("HF_TOKEN"), env_fallback_tok)
+            finally:
+                try:
+                    kr.delete_password("llm-colab-studio", "hf_token")
+                except PasswordDeleteError:
+                    pass
+                ctrl.reload_env(quiet=True)
+                reset_secret_rate_limits()
 
 
 if __name__ == "__main__":
