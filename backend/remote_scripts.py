@@ -19,30 +19,30 @@ from backend.launch_args import (
 SGLANG_QWEN4_PR_COMMIT = "0baf6b37b473d0fd4c5479d0a5be84acae118643"
 
 # Pinned ggml-org/llama.cpp release tag, verified git commit, and official SHA-256 digests.
-LLAMA_CPP_PINNED_TAG = "b13665"
-LLAMA_CPP_PINNED_COMMIT = "868803eb50d0c014f8c68a6ab94a877e90920416"
+LLAMA_CPP_PINNED_TAG = "b13704"
+LLAMA_CPP_PINNED_COMMIT = "0fd7adf8e96a15903f4d77e452b23c9eddfe1151"
 LLAMA_CPP_PINNED_ASSETS: tuple[tuple[str, str, str], ...] = (
     (
-        "llama-b13665-bin-ubuntu-cuda-12.8-x64.tar.gz",
-        "https://github.com/ggml-org/llama.cpp/releases/download/b13665/llama-b13665-bin-ubuntu-cuda-12.8-x64.tar.gz",
-        "5f9818eed194044349fd0e690f27b42ad8a9f0b3a733b974d6a6cd821c6868f8",
+        "llama-b13704-bin-ubuntu-cuda-12.8-x64.tar.gz",
+        "https://github.com/ggml-org/llama.cpp/releases/download/b13704/llama-b13704-bin-ubuntu-cuda-12.8-x64.tar.gz",
+        "7d7db0ad862c6f65b995f8026f98aff6fc0976f73786cfe443922062463e3d3f",
     ),
     (
-        "cudart-llama-b13665-bin-ubuntu-cuda-12.8-x64.tar.gz",
-        "https://github.com/ggml-org/llama.cpp/releases/download/b13665/cudart-llama-b13665-bin-ubuntu-cuda-12.8-x64.tar.gz",
-        "dfbcf94559b6da452126784e9657755798267d4326c07ade1d9efe7121bbc901",
+        "cudart-llama-b13704-bin-ubuntu-cuda-12.8-x64.tar.gz",
+        "https://github.com/ggml-org/llama.cpp/releases/download/b13704/cudart-llama-b13704-bin-ubuntu-cuda-12.8-x64.tar.gz",
+        "cae7019996877c017eba010abb3b7196887a33a3e4514ed39a65713809c913ec",
     ),
 )
 LLAMA_CPP_PINNED_ASSETS_CUDA13: tuple[tuple[str, str, str], ...] = (
     (
-        "llama-b13665-bin-ubuntu-cuda-13.5-x64.tar.gz",
-        "https://github.com/ggml-org/llama.cpp/releases/download/b13665/llama-b13665-bin-ubuntu-cuda-13.5-x64.tar.gz",
-        "7fc89e817ce71d809fbde54d94afe786e293014bbe40eb527ab352dc8d0cff57",
+        "llama-b13704-bin-ubuntu-cuda-13.5-x64.tar.gz",
+        "https://github.com/ggml-org/llama.cpp/releases/download/b13704/llama-b13704-bin-ubuntu-cuda-13.5-x64.tar.gz",
+        "771149e2bec8072aa83400758637943196019f047d0d314cdbff6f7520be4bab",
     ),
     (
-        "cudart-llama-b13665-bin-ubuntu-cuda-13.5-x64.tar.gz",
-        "https://github.com/ggml-org/llama.cpp/releases/download/b13665/cudart-llama-b13665-bin-ubuntu-cuda-13.5-x64.tar.gz",
-        "2c941b649a340ed88babd24230835c479d45935b8f98085f1c16805c1e93bddb",
+        "cudart-llama-b13704-bin-ubuntu-cuda-13.5-x64.tar.gz",
+        "https://github.com/ggml-org/llama.cpp/releases/download/b13704/cudart-llama-b13704-bin-ubuntu-cuda-13.5-x64.tar.gz",
+        "6f50d02dd2c827f2cc069c005b529b775ffc8c9ec32c0a0d7912258ce99b6795",
     ),
 )
 

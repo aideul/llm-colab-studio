@@ -6088,7 +6088,7 @@ class InferenceOptimizationsTests(unittest.TestCase):
         self.assertEqual(select_gguf_quant_for_vram(oversized, 10.0)["quant"], "Q4_K_M")
 
     def test_remote_bootstrappers_fast_downloads_threads_pins_and_vllm_spec_fold(self):
-        self.assertEqual(LLAMA_CPP_PINNED_TAG, "b13665")
+        self.assertEqual(LLAMA_CPP_PINNED_TAG, "b13704")
         self.assertEqual(len(LLAMA_CPP_PINNED_COMMIT), 40)
         self.assertEqual(len(LLAMA_CPP_PINNED_ASSETS_CUDA13), 2)
         self.assertEqual(POLYSTRATA_PINNED_TAG, "v0.2.20-poly.17")
@@ -6173,7 +6173,7 @@ class InferenceOptimizationsTests(unittest.TestCase):
         # Positive, negative, and -0.0 normalization for --presence-penalty
         argv = validate_extra_args(
             "llama_cpp",
-            "--presence-penalty 1.2 -rea on --reasoning-effort medium --spec-type draft-dflash2 --spec-draft-hf unsloth/Muse-Glimmer-1.5-30B-GGUF --hf-file-draft dflash-Muse-Glimmer-1.5-30B-Q4_K_M.gguf",
+            "--presence-penalty 1.2 -rea on --reasoning-effort medium -kvu --image-max-tokens 4096 --spec-type draft-dflash2 -ngld 99 --spec-draft-hf unsloth/Muse-Glimmer-1.5-30B-GGUF --hf-file-draft dflash/dflash-Muse-Glimmer-1.5-30B-NVFP4.gguf",
         )
         self.assertIn("--presence-penalty", argv)
         self.assertIn("1.2", argv)
@@ -6181,8 +6181,13 @@ class InferenceOptimizationsTests(unittest.TestCase):
         self.assertIn("on", argv)
         self.assertIn("--reasoning-effort", argv)
         self.assertIn("medium", argv)
+        self.assertIn("--kv-unified", argv)
+        self.assertIn("--image-max-tokens", argv)
+        self.assertIn("4096", argv)
+        self.assertIn("--spec-draft-ngl", argv)
+        self.assertIn("99", argv)
         self.assertIn("--spec-draft-hf-file", argv)
-        self.assertIn("dflash-Muse-Glimmer-1.5-30B-Q4_K_M.gguf", argv)
+        self.assertIn("dflash/dflash-Muse-Glimmer-1.5-30B-NVFP4.gguf", argv)
 
         neg_argv = validate_extra_args("llama_cpp", "--presence-penalty -0.5")
         self.assertEqual(neg_argv, ["--presence-penalty", "-0.5"])
@@ -6196,6 +6201,11 @@ class InferenceOptimizationsTests(unittest.TestCase):
             "--presence-penalty -2.5",
             "--reasoning invalid",
             "--reasoning-effort extreme",
+            "--image-max-tokens 32",
+            "--image-max-tokens 32768",
+            "--spec-draft-ngl 1000",
+            "--spec-type none --spec-draft-ngl 99",
+            "--spec-type ngram-cache --spec-draft-ngl 99",
             "--spec-draft-hf-file dflash.gguf",
             "--spec-type ngram-cache --spec-draft-hf unsloth/Muse-Glimmer-1.5-30B-GGUF",
             "--spec-type draft-dflash2 --spec-draft-hf unsloth/Muse-Glimmer-1.5-30B-GGUF --spec-draft-hf-file ../evil.gguf",
@@ -6208,22 +6218,23 @@ class InferenceOptimizationsTests(unittest.TestCase):
         code = build_remote_llama_launch_code(
             model="orcarouter/Muse-Glimmer-1.5-30B-abliterated-GGUF",
             served_name="Muse-Glimmer-1.5-30B",
-            max_num_seqs=1,
+            max_num_seqs=2,
             cfg={
                 "max_model_len": 524288,
                 "gguf_file": "Muse-Glimmer-1.5-30B-abliterated-Mix-18G.gguf",
                 "extra_llama_args": (
-                    "--flash-attn on --cache-type-k f16 --cache-type-v f16 "
-                    "--presence-penalty 1.0 --reasoning-effort medium "
-                    "--spec-type draft-dflash2 --spec-draft-hf unsloth/Muse-Glimmer-1.5-30B-GGUF "
-                    "--spec-draft-hf-file dflash-Muse-Glimmer-1.5-30B-Q4_K_M.gguf"
+                    "--flash-attn on --cache-type-k f16 --cache-type-v f16 --kv-unified --image-max-tokens 4096 "
+                    "--presence-penalty 1.0 --reasoning-effort xhigh "
+                    "--spec-type draft-dflash2 --spec-draft-n-max 15 --spec-draft-ngl 99 "
+                    "--spec-draft-hf unsloth/Muse-Glimmer-1.5-30B-GGUF "
+                    "--spec-draft-hf-file dflash/dflash-Muse-Glimmer-1.5-30B-NVFP4.gguf"
                 ),
             },
         )
         ast.parse(code)
         self.assertIn("def _resolve_and_download_draft_gguf", code)
         self.assertIn('safe_cmd.extend(["-md", local_draft_path])', code)
-        self.assertIn("dflash-Muse-Glimmer-1.5-30B-Q4_K_M.gguf", code)
+        self.assertIn("dflash/dflash-Muse-Glimmer-1.5-30B-NVFP4.gguf", code)
 
     def test_hf_token_encrypted_keyring_api_override_fallback_and_redaction(self):
         reset_secret_rate_limits()

@@ -582,6 +582,19 @@ LLAMA_CPP_FLAG_SPECS: tuple[FlagSpec, ...] = (
         description="Enable continuous batching.",
     ),
     FlagSpec(
+        "--kv-unified",
+        "bool",
+        aliases=("-kvu",),
+        description="Share a single unified KV cache pool dynamically across parallel slots.",
+    ),
+    FlagSpec(
+        "--image-max-tokens",
+        "int",
+        min_value=64,
+        max_value=16384,
+        description="Maximum vision tokens per image when mmproj is enabled (64 to 16384).",
+    ),
+    FlagSpec(
         "--mlock",
         "bool",
         description="Lock model memory pages in RAM.",
@@ -709,6 +722,14 @@ LLAMA_CPP_FLAG_SPECS: tuple[FlagSpec, ...] = (
         min_value=0,
         max_value=32,
         description="Minimum speculative draft tokens per step (0 to 32).",
+    ),
+    FlagSpec(
+        "--spec-draft-ngl",
+        "int",
+        aliases=("-ngld", "--gpu-layers-draft", "--n-gpu-layers-draft"),
+        min_value=0,
+        max_value=999,
+        description="Number of speculative draft model layers offloaded to GPU (0 to 999).",
     ),
 )
 
@@ -1242,6 +1263,13 @@ def _parse_flag_tokens(
         ):
             raise ValueError(
                 f"Flag '--spec-draft-hf' cannot be used with speculative type '{spec_type}'."
+            )
+        draft_ngl = parsed_values.get("--spec-draft-ngl")
+        if draft_ngl is not None and (
+            spec_type == "none" or (isinstance(spec_type, str) and spec_type.startswith("ngram-"))
+        ):
+            raise ValueError(
+                f"Flag '--spec-draft-ngl' cannot be used with speculative type '{spec_type}'."
             )
 
     return parsed_values, extra_items

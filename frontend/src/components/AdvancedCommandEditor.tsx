@@ -315,12 +315,15 @@ function AdvancedCommandEditorBody({
       llamaPresencePenalty: getExtraFlagValue("llama_cpp", extraLlamaArgs, "--presence-penalty"),
       llamaBatchSize: getExtraFlagValue("llama_cpp", extraLlamaArgs, "--batch-size"),
       llamaUbatchSize: getExtraFlagValue("llama_cpp", extraLlamaArgs, "--ubatch-size"),
+      llamaImageMaxTokens: getExtraFlagValue("llama_cpp", extraLlamaArgs, "--image-max-tokens"),
+      llamaKvUnified: hasExtraBoolFlag("llama_cpp", extraLlamaArgs, "--kv-unified"),
       llamaNCpuMoe: getExtraFlagValue("llama_cpp", extraLlamaArgs, "--n-cpu-moe"),
       llamaMoeCacheMib: getExtraFlagValue("llama_cpp", extraLlamaArgs, "--moe-cache-mib"),
       llamaCpuMoe: hasExtraBoolFlag("llama_cpp", extraLlamaArgs, "--cpu-moe"),
       llamaMoeCacheFit: hasExtraBoolFlag("llama_cpp", extraLlamaArgs, "--moe-cache-fit"),
       llamaSpecType: getExtraFlagValue("llama_cpp", extraLlamaArgs, "--spec-type"),
       llamaSpecMax: getExtraFlagValue("llama_cpp", extraLlamaArgs, "--spec-draft-n-max"),
+      llamaSpecDraftNgl: getExtraFlagValue("llama_cpp", extraLlamaArgs, "--spec-draft-ngl"),
       llamaSpecDraftHf: getExtraFlagValue("llama_cpp", extraLlamaArgs, "--spec-draft-hf"),
       llamaSpecDraftFile: getExtraFlagValue("llama_cpp", extraLlamaArgs, "--spec-draft-hf-file"),
       llamaJinja: hasExtraBoolFlag("llama_cpp", extraLlamaArgs, "--jinja"),
@@ -1347,6 +1350,26 @@ function AdvancedCommandEditorBody({
               </div>
 
               <div className="flex flex-col gap-1.5">
+                <FieldLabel htmlFor="llama-image-max-tokens" label="Image Max Tokens (--image-max-tokens)" />
+                <Input
+                  id="llama-image-max-tokens"
+                  type="number"
+                  min={64}
+                  max={16384}
+                  step={64}
+                  placeholder="Default (4096)"
+                  className="font-mono text-xs"
+                  value={parsedFlags.llamaImageMaxTokens}
+                  onChange={(e) =>
+                    onUpdateEngineExtraArgs(
+                      "llama_cpp",
+                      updateExtraValueFlag("llama_cpp", extraLlamaArgs, "--image-max-tokens", e.target.value)
+                    )
+                  }
+                />
+              </div>
+
+              <div className="flex flex-col gap-1.5">
                 <FieldLabel htmlFor="llama-n-cpu-moe" label="CPU MoE Layers (--n-cpu-moe / -ncmoe)" />
                 <Input
                   id="llama-n-cpu-moe"
@@ -1408,9 +1431,11 @@ function AdvancedCommandEditorBody({
                   let next = updateExtraValueFlag("llama_cpp", extraLlamaArgs, "--spec-type", val);
                   if (!val || val === "none") {
                     next = updateExtraValueFlag("llama_cpp", next, "--spec-draft-n-max", "");
+                    next = updateExtraValueFlag("llama_cpp", next, "--spec-draft-ngl", "");
                     next = updateExtraValueFlag("llama_cpp", next, "--spec-draft-hf", "");
                     next = updateExtraValueFlag("llama_cpp", next, "--spec-draft-hf-file", "");
                   } else if (val.startsWith("ngram-")) {
+                    next = updateExtraValueFlag("llama_cpp", next, "--spec-draft-ngl", "");
                     next = updateExtraValueFlag("llama_cpp", next, "--spec-draft-hf", "");
                     next = updateExtraValueFlag("llama_cpp", next, "--spec-draft-hf-file", "");
                   }
@@ -1442,6 +1467,30 @@ function AdvancedCommandEditorBody({
                   {parsedFlags.llamaSpecType.startsWith("draft-") ? (
                     <>
                       <div className="flex flex-col gap-1.5">
+                        <FieldLabel htmlFor="llama-spec-draft-ngl" label="Draft GPU Layers (--spec-draft-ngl)" />
+                        <Input
+                          id="llama-spec-draft-ngl"
+                          type="number"
+                          min={0}
+                          max={999}
+                          step={1}
+                          placeholder="Default (99)"
+                          className="font-mono text-xs"
+                          value={parsedFlags.llamaSpecDraftNgl}
+                          onChange={(e) =>
+                            onUpdateEngineExtraArgs(
+                              "llama_cpp",
+                              updateExtraValueFlag(
+                                "llama_cpp",
+                                extraLlamaArgs,
+                                "--spec-draft-ngl",
+                                e.target.value
+                              )
+                            )
+                          }
+                        />
+                      </div>
+                      <div className="flex flex-col gap-1.5">
                         <FieldLabel htmlFor="llama-spec-draft-hf" label="Draft HF Repo (--spec-draft-hf)" />
                         <Input
                           id="llama-spec-draft-hf"
@@ -1468,7 +1517,7 @@ function AdvancedCommandEditorBody({
                         <Input
                           id="llama-spec-draft-file"
                           type="text"
-                          placeholder="Optional dflash-*.gguf"
+                          placeholder="e.g. dflash/dflash-...-NVFP4.gguf"
                           className="font-mono text-xs"
                           disabled={!parsedFlags.llamaSpecDraftHf.trim()}
                           value={parsedFlags.llamaSpecDraftFile}
@@ -1491,7 +1540,19 @@ function AdvancedCommandEditorBody({
               ) : null}
             </div>
 
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <FlagSwitchCard
+                id="llama-kv-unified"
+                title="Unified KV Pool"
+                flag="--kv-unified"
+                checked={parsedFlags.llamaKvUnified}
+                onCheckedChange={(checked) =>
+                  onUpdateEngineExtraArgs(
+                    "llama_cpp",
+                    updateExtraBoolFlag("llama_cpp", extraLlamaArgs, "--kv-unified", checked)
+                  )
+                }
+              />
               <FlagSwitchCard
                 id="llama-jinja"
                 title="Jinja Templates"

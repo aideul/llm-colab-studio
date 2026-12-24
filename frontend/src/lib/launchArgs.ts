@@ -100,6 +100,8 @@ const BOOL_FLAGS_BY_ENGINE: Record<EngineId, Set<string>> = {
     "--jinja",
     "--cont-batching",
     "-cb",
+    "--kv-unified",
+    "-kvu",
     "--mlock",
     "--no-mmap",
     "--cpu-moe",
@@ -128,12 +130,16 @@ const LLAMA_FLAG_ALIASES: Record<string, string> = {
   "-ctk": "--cache-type-k",
   "-ctv": "--cache-type-v",
   "-cb": "--cont-batching",
+  "-kvu": "--kv-unified",
   "-t": "--threads",
   "-ncmoe": "--n-cpu-moe",
   "-rea": "--reasoning",
   "--hf-repo-draft": "--spec-draft-hf",
   "-hfrd": "--spec-draft-hf",
   "--hf-file-draft": "--spec-draft-hf-file",
+  "-ngld": "--spec-draft-ngl",
+  "--gpu-layers-draft": "--spec-draft-ngl",
+  "--n-gpu-layers-draft": "--spec-draft-ngl",
 };
 
 interface ParsedExtraToken {

@@ -104,6 +104,13 @@ describe("AdvancedCommandEditor numeric drafts and ModelScalingTab fixes", () =>
     fireEvent.change(ubatchSize, { target: { value: "64" } });
     expect(screen.getByTestId("llama-raw").textContent).toContain("--ubatch-size 64");
 
+    const imageMaxTokens = screen.getByLabelText(/Image Max Tokens/i) as HTMLInputElement;
+    fireEvent.change(imageMaxTokens, { target: { value: "4096" } });
+    expect(screen.getByTestId("llama-raw").textContent).toContain("--image-max-tokens 4096");
+
+    fireEvent.click(screen.getByLabelText(/Unified KV Pool/i));
+    expect(screen.getByTestId("llama-raw").textContent).toContain("--kv-unified");
+
     const nCpuMoe = screen.getByLabelText(/CPU MoE Layers/i) as HTMLInputElement;
     fireEvent.change(nCpuMoe, { target: { value: "16" } });
     expect(screen.getByTestId("llama-raw").textContent).toContain("--n-cpu-moe 16");

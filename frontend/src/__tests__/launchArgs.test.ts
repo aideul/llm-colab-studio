@@ -52,10 +52,13 @@ describe("launchArgs parsing and mutation", () => {
   });
 
   it("handles negative numeric flag values and removes blank values", () => {
-    const neg = "--n-gpu-layers -1 --presence-penalty -0.5 -rea on --hf-file-draft dflash.gguf --jinja";
+    const neg = "--n-gpu-layers -1 --presence-penalty -0.5 -rea on -kvu -ngld 99 --image-max-tokens 4096 --hf-file-draft dflash.gguf --jinja";
     expect(getExtraFlagValue("llama_cpp", neg, "--n-gpu-layers")).toBe("-1");
     expect(getExtraFlagValue("llama_cpp", neg, "--presence-penalty")).toBe("-0.5");
     expect(getExtraFlagValue("llama_cpp", neg, "--reasoning")).toBe("on");
+    expect(hasExtraBoolFlag("llama_cpp", neg, "--kv-unified")).toBe(true);
+    expect(getExtraFlagValue("llama_cpp", neg, "--spec-draft-ngl")).toBe("99");
+    expect(getExtraFlagValue("llama_cpp", neg, "--image-max-tokens")).toBe("4096");
     expect(getExtraFlagValue("llama_cpp", neg, "--spec-draft-hf-file")).toBe("dflash.gguf");
     expect(hasExtraBoolFlag("llama_cpp", neg, "--jinja")).toBe(true);
 
