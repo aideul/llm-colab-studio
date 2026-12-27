@@ -6235,6 +6235,111 @@ class InferenceOptimizationsTests(unittest.TestCase):
         self.assertIn("def _resolve_and_download_draft_gguf", code)
         self.assertIn('safe_cmd.extend(["-md", local_draft_path])', code)
         self.assertIn("dflash/dflash-Muse-Glimmer-1.5-30B-NVFP4.gguf", code)
+        self.assertIn('"lilicorr"', code)
+        self.assertIn('env.setdefault("LLAMA_ARG_CORS_ORIGINS", "localhost")', code)
+
+    def test_llama_multi_gpu_upgrades_kv_unified_swa_and_g4_bandwidth(self):
+        # 1. --cache-ram / -cram, --no-reasoning-preserve, draft-dspark, draft-lilicorr allowlist
+        argv = validate_extra_args(
+            "llama_cpp",
+            "-cram 65536 --no-reasoning-preserve --spec-type draft-dspark",
+        )
+        self.assertEqual(argv, ["--cache-ram", "65536", "--no-reasoning-preserve", "--spec-type", "draft-dspark"])
+        argv_lili = validate_extra_args("llama_cpp", "--spec-type draft-lilicorr")
+        self.assertEqual(argv_lili, ["--spec-type", "draft-lilicorr"])
+        for bad in ("--cache-ram -2", "--cache-ram 300000"):
+            with self.assertRaises(ValueError, msg=f"Should reject: {bad}"):
+                validate_extra_args("llama_cpp", bad)
+
+        # 2. parse_and_validate_full_command preserves pool ctx_size with --kv-unified, divides without it
+        unified_cmd = parse_and_validate_full_command(
+            "llama-server --hf-repo org/Model-GGUF --alias m1 --ctx-size 1048576 --parallel 4 --kv-unified",
+            expected_engine="llama_cpp",
+        )
+        self.assertEqual(unified_cmd["max_model_len"], 1048576)
+        self.assertEqual(unified_cmd["max_num_seqs"], 4)
+
+        split_cmd = parse_and_validate_full_command(
+            "llama-server --hf-repo org/Model-GGUF --alias m1 --ctx-size 1048576 --parallel 4",
+            expected_engine="llama_cpp",
+        )
+        self.assertEqual(split_cmd["max_model_len"], 262144)
+
+        # 3. calculate_concurrency kv_unified slot cap + calibrated G4 bandwidth (1524.0 GB/s)
+        from backend.concurrency import GPU_BANDWIDTH_GBS
+        self.assertEqual(GPU_BANDWIDTH_GBS["G4"], 1524.0)
+
+        # 4. SWA / global_attention detection (52L 3:1 Muse-Glimmer style) & sliding_window_pattern
+        from backend.hf_inspector import _extract_architecture_kv_params
+        muse_cfg = {
+            "architectures": ["MuseGlimmerForConditionalGeneration"],
+            "text_config": {
+                "num_hidden_layers": 52,
+                "num_attention_heads": 32,
+                "num_key_value_heads": 2,
+                "head_dim": 128,
+                "sliding_window": 2048,
+                "max_position_embeddings": 1048576,
+                "layer_types": (["sliding_attention"] * 3 + ["global_attention"]) * 13,
+            },
+        }
+        arch_ok, arch_summary, muse_kv, _ = _extract_architecture_kv_params(
+            muse_cfg, fp8_kv_calibrated=False, quant_method="gguf"
+        )
+        self.assertTrue(arch_ok)
+        assert muse_kv is not None
+        self.assertEqual(muse_kv["full_attention_layers"], 13)
+        self.assertEqual(muse_kv["linear_attention_layers"], 0)
+        self.assertIn("39 SWA", arch_summary or "")
+        self.assertGreater(muse_kv["linear_state_gib_per_seq"], 0.05)
+        self.assertLess(muse_kv["linear_state_gib_per_seq"], 0.25)
+
+        pattern_cfg = {
+            "text_config": {
+                "num_hidden_layers": 52,
+                "num_attention_heads": 32,
+                "num_key_value_heads": 2,
+                "head_dim": 128,
+                "sliding_window": 2048,
+                "sliding_window_pattern": 4,
+            }
+        }
+        p_ok, p_sum, p_kv, _ = _extract_architecture_kv_params(
+            pattern_cfg, fp8_kv_calibrated=False, quant_method="gguf"
+        )
+        self.assertTrue(p_ok)
+        assert p_kv is not None
+        self.assertEqual(p_kv["full_attention_layers"], 13)
+        self.assertIn("39 SWA", p_sum or "")
+
+        meta_muse = {
+            "verified": True,
+            "model_id": "orcarouter/Muse-Glimmer-1.5-30B-abliterated-GGUF",
+            "format": "gguf",
+            "weights_gib": 16.73,
+            "detected_bits": 5.16,
+            "kv_params": muse_kv,
+        }
+        c_split = calculate_concurrency(
+            "orcarouter/Muse-Glimmer-1.5-30B-abliterated-GGUF",
+            524288,
+            "G4",
+            engine="llama_cpp",
+            model_meta=meta_muse,
+            kv_cache_dtype="f16",
+            kv_unified=False,
+        )
+        c_uni = calculate_concurrency(
+            "orcarouter/Muse-Glimmer-1.5-30B-abliterated-GGUF",
+            524288,
+            "G4",
+            engine="llama_cpp",
+            model_meta=meta_muse,
+            kv_cache_dtype="f16",
+            kv_unified=True,
+        )
+        self.assertEqual(c_split["recommended_seqs"], 2)
+        self.assertGreater(c_uni["recommended_seqs"], 2)
 
     def test_hf_token_encrypted_keyring_api_override_fallback_and_redaction(self):
         reset_secret_rate_limits()

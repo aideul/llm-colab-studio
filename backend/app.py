@@ -780,6 +780,7 @@ async def api_model_inspect(
     hint_cfg = dict(cfg)
     hint_cfg["engine"] = eff_engine
     gpu_mem_util, cfg_kv_dtype, spec_tokens, spec_ext = ctrl._extract_full_concurrency_hints(hint_cfg)
+    kv_unified = ctrl._extract_kv_unified_hint(eff_engine, str(hint_cfg.get("extra_llama_args") or ""))
     eff_kv_dtype = payload.kv_cache_dtype if payload.kv_cache_dtype is not None else cfg_kv_dtype
     eff_ram_offload = (
         bool(payload.enable_ram_offload)
@@ -831,6 +832,7 @@ async def api_model_inspect(
         ),
         speculative_tokens=spec_tokens,
         speculative_has_external_draft=spec_ext,
+        kv_unified=kv_unified,
     )
     return {"inspection": inspection, "concurrency": concurrency}
 
@@ -915,6 +917,7 @@ async def api_concurrency_preview(
     hint_cfg = dict(cfg)
     hint_cfg["engine"] = engine_name
     gpu_mem_util, kv_cache_dtype, spec_tokens, spec_ext = ctrl._extract_full_concurrency_hints(hint_cfg)
+    kv_unified = ctrl._extract_kv_unified_hint(engine_name, str(hint_cfg.get("extra_llama_args") or ""))
     if payload.get("extra_args") is not None:
         try:
             extra_vals = extract_extra_arg_values(engine_name, str(payload.get("extra_args") or ""))
@@ -933,6 +936,7 @@ async def api_concurrency_preview(
                     kv_cache_dtype = str(ctk) if ctk == ctv else f"{ctk}/{ctv}"
                 elif ctk or ctv:
                     kv_cache_dtype = str(ctk or ctv)
+                kv_unified = bool(extra_vals.get("--kv-unified"))
             spec_tokens, spec_ext = ctrl._extract_speculative_hints(engine_name, extra_vals)
         except ValueError as ve:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(ve))
@@ -1005,6 +1009,7 @@ async def api_concurrency_preview(
         ),
         speculative_tokens=spec_tokens,
         speculative_has_external_draft=spec_ext,
+        kv_unified=kv_unified,
     )
 
 

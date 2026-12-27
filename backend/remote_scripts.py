@@ -437,7 +437,7 @@ def _resolve_and_download_draft_gguf(draft_repo, draft_file, cfg, hf_tok, lf):
         primaries = sorted(sorted(items, key=lambda pair: (pair[0], pair[1]))[0][1] for items in groups.values())
         draft_tagged = [
             f for f in primaries
-            if any(tok in os.path.basename(f).lower() for tok in ("dflash", "dspark", "mtp", "draft"))
+            if any(tok in os.path.basename(f).lower() for tok in ("dflash", "dspark", "lilicorr", "mtp", "draft"))
         ]
         search_pool = draft_tagged if draft_tagged else primaries
         chosen = None
@@ -1922,6 +1922,11 @@ def main():
             safe_cmd.extend(["--threads", str(phys_cores)])
             lf.write("[bootstrap] Auto-pinned llama-server --threads " + str(phys_cores) + " (physical CPU cores for offload).\n")
             lf.flush()
+
+    if not env.get("LLAMA_API_KEY") and "--cors-origins" not in safe_cmd:
+        env.setdefault("LLAMA_ARG_CORS_ORIGINS", "localhost")
+        lf.write("[bootstrap] No LLAMA_API_KEY set; restricting llama-server CORS to localhost (LLAMA_ARG_CORS_ORIGINS=localhost).\n")
+        lf.flush()
 
     lf.write("[bootstrap] Launching llama-server alias=" + cfg["served_name"] + " parallel=" + str(cfg["max_num_seqs"]) + ": " + " ".join(safe_cmd) + "\n")
     lf.flush()

@@ -201,6 +201,7 @@ interface AdvancedCommandEditorBodyProps {
   extraSglangArgs: string;
   extraLlamaArgs: string;
   extraPolystrataArgs?: string;
+  enableVision?: boolean;
   onUpdateEngineExtraArgs: (targetEngine: EngineId, nextRaw: string) => void;
   flagsRefOpen: boolean;
   onToggleFlagsRef: () => void;
@@ -223,6 +224,7 @@ function AdvancedCommandEditorBody({
   extraSglangArgs,
   extraLlamaArgs,
   extraPolystrataArgs = "",
+  enableVision = false,
   onUpdateEngineExtraArgs,
   flagsRefOpen,
   onToggleFlagsRef,
@@ -317,6 +319,8 @@ function AdvancedCommandEditorBody({
       llamaUbatchSize: getExtraFlagValue("llama_cpp", extraLlamaArgs, "--ubatch-size"),
       llamaImageMaxTokens: getExtraFlagValue("llama_cpp", extraLlamaArgs, "--image-max-tokens"),
       llamaKvUnified: hasExtraBoolFlag("llama_cpp", extraLlamaArgs, "--kv-unified"),
+      llamaCacheRam: getExtraFlagValue("llama_cpp", extraLlamaArgs, "--cache-ram"),
+      llamaNoReasoningPreserve: hasExtraBoolFlag("llama_cpp", extraLlamaArgs, "--no-reasoning-preserve"),
       llamaNCpuMoe: getExtraFlagValue("llama_cpp", extraLlamaArgs, "--n-cpu-moe"),
       llamaMoeCacheMib: getExtraFlagValue("llama_cpp", extraLlamaArgs, "--moe-cache-mib"),
       llamaCpuMoe: hasExtraBoolFlag("llama_cpp", extraLlamaArgs, "--cpu-moe"),
@@ -1370,6 +1374,31 @@ function AdvancedCommandEditorBody({
               </div>
 
               <div className="flex flex-col gap-1.5">
+                <FieldLabel htmlFor="llama-cache-ram" label="RAM Prompt Cache MiB (--cache-ram / -cram)" />
+                <ActionTooltip
+                  content="Host RAM prompt cache size in MiB (-1 unlimited, 0 off). Suggested: T4 free ~2048-4096, L4 ~16384, A100 ~32768, H100/G4 ~65536."
+                  wrap
+                >
+                  <Input
+                    id="llama-cache-ram"
+                    type="number"
+                    min={-1}
+                    max={262144}
+                    step={1024}
+                    placeholder="Default (8192)"
+                    className="font-mono text-xs"
+                    value={parsedFlags.llamaCacheRam}
+                    onChange={(e) =>
+                      onUpdateEngineExtraArgs(
+                        "llama_cpp",
+                        updateExtraValueFlag("llama_cpp", extraLlamaArgs, "--cache-ram", e.target.value)
+                      )
+                    }
+                  />
+                </ActionTooltip>
+              </div>
+
+              <div className="flex flex-col gap-1.5">
                 <FieldLabel htmlFor="llama-n-cpu-moe" label="CPU MoE Layers (--n-cpu-moe / -ncmoe)" />
                 <Input
                   id="llama-n-cpu-moe"
@@ -1421,7 +1450,9 @@ function AdvancedCommandEditorBody({
                   { value: "draft-simple", label: "draft-simple" },
                   { value: "draft-eagle3", label: "draft-eagle3" },
                   { value: "draft-dflash", label: "draft-dflash" },
+                  { value: "draft-dspark", label: "draft-dspark" },
                   { value: "draft-dflash2", label: "draft-dflash2" },
+                  { value: "draft-lilicorr", label: "draft-lilicorr" },
                   { value: "ngram-simple", label: "ngram-simple" },
                   { value: "ngram-map-k", label: "ngram-map-k" },
                   { value: "ngram-mod", label: "ngram-mod" },
@@ -1590,7 +1621,33 @@ function AdvancedCommandEditorBody({
                   )
                 }
               />
+              <FlagSwitchCard
+                id="llama-no-reasoning-preserve"
+                title="Drop Prior Reasoning"
+                flag="--no-reasoning-preserve"
+                checked={parsedFlags.llamaNoReasoningPreserve}
+                onCheckedChange={(checked) =>
+                  onUpdateEngineExtraArgs(
+                    "llama_cpp",
+                    updateExtraBoolFlag("llama_cpp", extraLlamaArgs, "--no-reasoning-preserve", checked)
+                  )
+                }
+              />
             </div>
+            {enableVision && parsedFlags.llamaSpecType === "draft-dflash2" ? (
+              <Alert variant="warning" role="alert" className="px-3 py-2 text-xs">
+                <div className="flex items-start gap-2">
+                  <AlertTriangle className="size-4 mt-0.5 shrink-0 text-warning" />
+                  <span>
+                    Combining Vision (<code className="font-mono">--mmproj</code>) with{" "}
+                    <code className="font-mono">draft-dflash2</code> can trigger CUDA illegal memory access on large
+                    unified KV pools (&gt;=256K / <code className="font-mono">--parallel &gt;= 3</code>,{" "}
+                    <code className="font-mono">llama.cpp#35476</code>). Prefer text-only with DFlash-2, disable
+                    DFlash-2 for Vision, or keep <code className="font-mono">--parallel &lt;= 2</code>.
+                  </span>
+                </div>
+              </Alert>
+            ) : null}
           </div>
         )}
       </div>
@@ -1790,6 +1847,7 @@ export function AdvancedCommandEditor({
   extraSglangArgs,
   extraLlamaArgs,
   extraPolystrataArgs = "",
+  enableVision = false,
   onUpdateEngineExtraArgs,
   advancedOpen,
   onToggleAdvanced,
@@ -1813,6 +1871,7 @@ export function AdvancedCommandEditor({
   extraSglangArgs: string;
   extraLlamaArgs: string;
   extraPolystrataArgs?: string;
+  enableVision?: boolean;
   onUpdateEngineExtraArgs: (targetEngine: EngineId, nextRaw: string) => void;
   advancedOpen: boolean;
   onToggleAdvanced: () => void;
@@ -1881,6 +1940,7 @@ export function AdvancedCommandEditor({
           extraSglangArgs={extraSglangArgs}
           extraLlamaArgs={extraLlamaArgs}
           extraPolystrataArgs={extraPolystrataArgs}
+          enableVision={enableVision}
           onUpdateEngineExtraArgs={onUpdateEngineExtraArgs}
           flagsRefOpen={flagsRefOpen}
           onToggleFlagsRef={onToggleFlagsRef}

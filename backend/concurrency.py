@@ -18,7 +18,7 @@ GPU_TOTAL_VRAM_GIB: dict[str, float] = {
 GPU_BANDWIDTH_GBS: dict[str, float] = {
     "H100": 3350.0,
     "A100": 2039.0,
-    "G4": 1792.0,
+    "G4": 1524.0,
     "L4": 300.0,
     "T4": 320.0,
 }
@@ -776,6 +776,7 @@ def calculate_concurrency(
     assume_high_mem: bool = True,
     speculative_tokens: int = 0,
     speculative_has_external_draft: bool = False,
+    kv_unified: bool = False,
 ) -> dict[str, Any]:
     """Compute exact safe concurrent full-context users, RAM offload plan, and experimental tok/s.
 
@@ -983,7 +984,7 @@ def calculate_concurrency(
     if eng == "polystrata":
         max_seq_cap = 16
     elif eng == "llama_cpp":
-        max_seq_cap = max(1, min(32, 1048576 // max(2048, max_model_len)))
+        max_seq_cap = 32 if kv_unified else max(1, min(32, 1048576 // max(2048, max_model_len)))
     else:
         max_seq_cap = 32
     recommended_seqs = max(1, min(max_seq_cap, raw_max))

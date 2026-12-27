@@ -818,6 +818,16 @@ class ColabEngineController:
         return 0, False
 
     @staticmethod
+    def _extract_kv_unified_hint(engine: str, raw_extra: str) -> bool:
+        if engine != "llama_cpp":
+            return False
+        try:
+            parsed = extract_extra_arg_values(engine, raw_extra)
+        except ValueError:
+            return False
+        return bool(parsed.get("--kv-unified"))
+
+    @staticmethod
     def _extract_full_concurrency_hints(cfg: dict[str, Any]) -> tuple[float, str | None, int, bool]:
         gpu_mem_util, kv_dtype = ColabEngineController._extract_concurrency_hints(cfg)
         eng = str(cfg.get("engine") or "vllm")
@@ -844,6 +854,8 @@ class ColabEngineController:
             ram_gib = vm.get("ram_total_gib")
 
         gpu_mem_util, kv_cache_dtype, spec_tokens, spec_ext = self._extract_full_concurrency_hints(cfg)
+        eng_name = str(cfg.get("engine") or "vllm")
+        kv_unified = self._extract_kv_unified_hint(eng_name, str(cfg.get("extra_llama_args") or ""))
         target_gpu = active_hw or (cfg["gpu_chain"][0] if cfg.get("gpu_chain") else None)
         return calculate_concurrency(
             model_id=cfg["model"],
@@ -852,7 +864,7 @@ class ColabEngineController:
             detected_vram_mib=vram_mib,
             gpu_chain=cfg["gpu_chain"],
             gpu_mem_util=gpu_mem_util,
-            engine=str(cfg.get("engine") or "vllm"),
+            engine=eng_name,
             model_meta=cfg.get("model_meta"),
             gguf_quant=cfg.get("gguf_file") or cfg.get("gguf_quant") or None,
             model_subpath=str(cfg.get("model_subpath") or "") or None,
@@ -862,6 +874,7 @@ class ColabEngineController:
             assume_high_mem=self.should_assume_high_mem(target_gpu, cfg),
             speculative_tokens=spec_tokens,
             speculative_has_external_draft=spec_ext,
+            kv_unified=kv_unified,
         )
 
     def _recompute_concurrency(self) -> dict[str, Any]:

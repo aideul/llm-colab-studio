@@ -588,6 +588,19 @@ LLAMA_CPP_FLAG_SPECS: tuple[FlagSpec, ...] = (
         description="Share a single unified KV cache pool dynamically across parallel slots.",
     ),
     FlagSpec(
+        "--cache-ram",
+        "int",
+        aliases=("-cram",),
+        min_value=-1,
+        max_value=262144,
+        description="Maximum RAM prompt cache size in MiB (-1 unlimited, 0 disable, default 8192).",
+    ),
+    FlagSpec(
+        "--no-reasoning-preserve",
+        "bool",
+        description="Drop prior turns' reasoning traces from multi-turn chat history.",
+    ),
+    FlagSpec(
         "--image-max-tokens",
         "int",
         min_value=64,
@@ -688,7 +701,9 @@ LLAMA_CPP_FLAG_SPECS: tuple[FlagSpec, ...] = (
             "draft-simple",
             "draft-eagle3",
             "draft-dflash",
+            "draft-dspark",
             "draft-dflash2",
+            "draft-lilicorr",
             "ngram-simple",
             "ngram-map-k",
             "ngram-map-k4v",
@@ -1621,14 +1636,22 @@ def parse_and_validate_full_command(
         raw_ctx_size = parsed.get("--ctx-size")
         max_num_seqs = parsed.get("--parallel")
         if raw_ctx_size is not None:
-            slots = max(1, int(max_num_seqs)) if max_num_seqs is not None else 1
-            per_slot_len = int(raw_ctx_size) // slots
-            if per_slot_len < 2048:
-                raise ValueError(
-                    f"--ctx-size ({raw_ctx_size}) divided by --parallel ({slots}) yields {per_slot_len} "
-                    "tokens per slot, which is below the minimum 2048."
-                )
-            max_model_len = per_slot_len
+            kv_unified = "--kv-unified" in extra_argv
+            if kv_unified:
+                if int(raw_ctx_size) < 2048:
+                    raise ValueError(
+                        f"--ctx-size ({raw_ctx_size}) must be at least 2048 when --kv-unified is enabled."
+                    )
+                max_model_len = int(raw_ctx_size)
+            else:
+                slots = max(1, int(max_num_seqs)) if max_num_seqs is not None else 1
+                per_slot_len = int(raw_ctx_size) // slots
+                if per_slot_len < 2048:
+                    raise ValueError(
+                        f"--ctx-size ({raw_ctx_size}) divided by --parallel ({slots}) yields {per_slot_len} "
+                        "tokens per slot, which is below the minimum 2048."
+                    )
+                max_model_len = per_slot_len
         else:
             max_model_len = None
 

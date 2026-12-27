@@ -833,31 +833,42 @@ def _extract_architecture_kv_params(
         or text_cfg.get("n_positions")
     )
 
-    # Hybrid attention detection (e.g. Gated DeltaNet / Linear Attention + Full / Sparse Attention)
+    # Hybrid attention detection (e.g. Gated DeltaNet / Linear Attention + Full / Sparse / Global Attention + SWA)
     full_attn_layers: int | None = num_layers
     linear_attn_layers = 0
+    swa_attn_layers = 0
     layer_types = text_cfg.get("layer_types")
     if isinstance(layer_types, list) and layer_types:
-        full_count = sum(
-            1
-            for lt in layer_types
-            if isinstance(lt, str)
-            and (
-                "full_attention" in lt.lower()
-                or "sparse_attention" in lt.lower()
-                or lt.lower() == "attention"
-            )
-        )
+        full_count = 0
+        swa_count = 0
+        for lt in layer_types:
+            if not isinstance(lt, str):
+                continue
+            low = lt.lower()
+            if (
+                "full_attention" in low
+                or "sparse_attention" in low
+                or "global_attention" in low
+                or low in ("attention", "global", "full")
+            ):
+                full_count += 1
+            elif "sliding" in low or "local" in low:
+                swa_count += 1
         if full_count > 0:
             full_attn_layers = full_count
-            linear_attn_layers = max(0, len(layer_types) - full_count)
+            swa_attn_layers = swa_count
+            linear_attn_layers = max(0, len(layer_types) - full_count - swa_attn_layers)
             if num_layers is None:
                 num_layers = len(layer_types)
     else:
         interval = _safe_int(text_cfg.get("full_attention_interval"))
+        swa_pattern = _safe_int(text_cfg.get("sliding_window_pattern"))
         if interval and interval > 1 and num_layers:
             full_attn_layers = max(1, num_layers // interval)
             linear_attn_layers = max(0, num_layers - full_attn_layers)
+        elif swa_pattern and swa_pattern > 1 and num_layers:
+            full_attn_layers = max(1, num_layers // swa_pattern)
+            swa_attn_layers = max(0, num_layers - full_attn_layers)
 
     # Multi-head Latent Attention (MLA, e.g. DeepSeek-V3/V4, GLM-5.3-Flash) stores a single compressed
     # latent KV vector (kv_lora_rank + qk_rope_head_dim + optional sparse indexer dim) per full/sparse layer.
@@ -878,6 +889,11 @@ def _extract_architecture_kv_params(
             ) / (1024.0 ** 3)
         else:
             linear_state_gib_per_seq = linear_attn_layers * 0.003
+    if swa_attn_layers > 0 and num_kv_heads and head_dim:
+        swa_window = _safe_int(text_cfg.get("sliding_window")) or 4096
+        linear_state_gib_per_seq += (
+            swa_attn_layers * 2 * num_kv_heads * head_dim * 2.0 * swa_window
+        ) / (1024.0 ** 3)
 
     # MoE detection
     num_local_experts = _safe_int(
@@ -928,7 +944,11 @@ def _extract_architecture_kv_params(
     parts: list[str] = []
     if arch_label:
         parts.append(arch_label)
-    if linear_attn_layers > 0:
+    if linear_attn_layers > 0 and swa_attn_layers > 0:
+        parts.append(f"{num_layers}L ({full_attn_layers} full / {swa_attn_layers} SWA / {linear_attn_layers} linear)")
+    elif swa_attn_layers > 0:
+        parts.append(f"{num_layers}L ({full_attn_layers} full / {swa_attn_layers} SWA)")
+    elif linear_attn_layers > 0:
         parts.append(f"{num_layers}L ({full_attn_layers} full / {linear_attn_layers} linear)")
     else:
         parts.append(f"{num_layers}L")

@@ -6,9 +6,15 @@ import { ModelScalingTab } from "@/components/ModelScalingTab";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { createSnapshot } from "./fixtures";
 
-function HarnessAdvancedEditor() {
+function HarnessAdvancedEditor({
+  initialExtraLlama = "--n-gpu-layers 999 --jinja",
+  enableVision = false,
+}: {
+  initialExtraLlama?: string;
+  enableVision?: boolean;
+} = {}) {
   const [extraVllm, setExtraVllm] = useState("--gpu-memory-utilization 0.92 --enable-chunked-prefill");
-  const [extraLlama, setExtraLlama] = useState("--n-gpu-layers 999 --jinja");
+  const [extraLlama, setExtraLlama] = useState(initialExtraLlama);
   const [extraPoly, setExtraPoly] = useState("--kv q8_0");
   const [engine, setEngine] = useState<"vllm" | "sglang" | "llama_cpp" | "polystrata">("vllm");
 
@@ -29,6 +35,7 @@ function HarnessAdvancedEditor() {
         extraSglangArgs="--mem-fraction-static 0.88"
         extraLlamaArgs={extraLlama}
         extraPolystrataArgs={extraPoly}
+        enableVision={enableVision}
         onUpdateEngineExtraArgs={(target, next) => {
           if (target === "vllm") setExtraVllm(next);
           if (target === "llama_cpp") setExtraLlama(next);
@@ -110,6 +117,13 @@ describe("AdvancedCommandEditor numeric drafts and ModelScalingTab fixes", () =>
 
     fireEvent.click(screen.getByLabelText(/Unified KV Pool/i));
     expect(screen.getByTestId("llama-raw").textContent).toContain("--kv-unified");
+
+    const cacheRam = screen.getByLabelText(/RAM Prompt Cache/i) as HTMLInputElement;
+    fireEvent.change(cacheRam, { target: { value: "65536" } });
+    expect(screen.getByTestId("llama-raw").textContent).toContain("--cache-ram 65536");
+
+    fireEvent.click(screen.getByLabelText(/Drop Prior Reasoning/i));
+    expect(screen.getByTestId("llama-raw").textContent).toContain("--no-reasoning-preserve");
 
     const nCpuMoe = screen.getByLabelText(/CPU MoE Layers/i) as HTMLInputElement;
     fireEvent.change(nCpuMoe, { target: { value: "16" } });
@@ -199,5 +213,24 @@ describe("AdvancedCommandEditor numeric drafts and ModelScalingTab fixes", () =>
     expect(configEvent).toBeDefined();
     const sentPayload = JSON.parse(configEvent!.slice("config:".length)) as { gpu_chain: string[] };
     expect(sentPayload.gpu_chain).toEqual(["G4"]);
+  });
+
+  it("shows llama.cpp #35476 warning only when enableVision and draft-dflash2 are both active", () => {
+    const { rerender } = render(
+      <HarnessAdvancedEditor
+        initialExtraLlama="--n-gpu-layers 999 --jinja --spec-type draft-dflash2"
+        enableVision={false}
+      />
+    );
+    fireEvent.click(screen.getByRole("button", { name: /Switch to Llama/i }));
+    expect(screen.queryByText(/llama\.cpp#35476/i)).toBeNull();
+
+    rerender(
+      <HarnessAdvancedEditor
+        initialExtraLlama="--n-gpu-layers 999 --jinja --spec-type draft-dflash2"
+        enableVision={true}
+      />
+    );
+    expect(screen.getByText(/llama\.cpp#35476/i)).toBeTruthy();
   });
 });

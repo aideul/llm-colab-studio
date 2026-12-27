@@ -2625,6 +2625,7 @@ export function ModelScalingTab({
         extraSglangArgs={extraSglangArgs}
         extraLlamaArgs={extraLlamaArgs}
         extraPolystrataArgs={extraPolystrataArgs}
+        enableVision={enableVision}
         onUpdateEngineExtraArgs={updateEngineExtraArgs}
         advancedOpen={advancedOpen}
         onToggleAdvanced={() => setAdvancedOpen((v) => !v)}
